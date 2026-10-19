@@ -5,6 +5,7 @@ const { MultiOutputManager } = require('./multiOutputManager');
 const { openFacebookProducer, closeFacebookProducer, updateFacebookProducer, getActiveSourceId, hasValidProducerSession } = require('./facebookProducerController');
 const { createUpdateService } = require('./updateService');
 const { autoUpdater } = require('electron-updater');
+const { applyRenderingGpuPreference } = require('./windowsGpuPreference');
 
 const { Bonjour } = require('bonjour-service');
 const os = require('os');
@@ -12,6 +13,7 @@ const net = require('net');
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
+const { execFile } = require('child_process');
 
 let mainWindow = null;
 let bonjour = null;
@@ -197,6 +199,14 @@ function createWindow() {
 
 app.whenReady().then(() => {
   settingsStore = createSettingsStore(app.getPath('userData'), safeStorage);
+  if (app.isPackaged && process.platform === 'win32') {
+    // Windows applies GPU preference at process startup; this sets it for
+    // the next launch and never changes a shared development electron.exe.
+    void settingsStore.load().then(config => config.output.renderingGpuPreference === 'system' ? null :
+      applyRenderingGpuPreference(config.output.renderingGpuPreference,
+        {packaged:true,executablePath:process.execPath})).catch(error =>
+      console.warn('[Stream GPU]', error.message));
+  }
   outputManager = new MultiOutputManager();
   const diagnosticLog = (category, details = {}) => {
     const safe = JSON.parse(JSON.stringify(details, (key, value) => {
@@ -266,6 +276,8 @@ app.whenReady().then(() => {
     return settingsStore.deleteDestination(id);
   });
   ipcMain.handle('stream:quality:save', (_event, output) => settingsStore.saveOutput(output));
+  ipcMain.handle('stream:rendering-gpu:apply', (_event, preference) =>
+    applyRenderingGpuPreference(preference, {packaged:app.isPackaged,executablePath:process.execPath}));
   ipcMain.handle('stream:facebook:session', (_event, sourceId) => ({ valid: hasValidProducerSession(sourceId) }));
   ipcMain.handle('stream:facebook:open', (_event, mode = 'connect', sourceId = null) => {
     openFacebookProducer(mainWindow, { mode, sourceId });
@@ -305,10 +317,24 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('stream:encoder:info', async () => {
     const info = await getEncoderInfo();
+    const cards = await new Promise(resolve => {
+      if (process.platform !== 'win32') return resolve([]);
+      const script = 'Get-CimInstance Win32_VideoController | Where-Object {$_.PNPDeviceID -like "PCI*"} | Select-Object Name,PNPDeviceID | ConvertTo-Json -Compress';
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+        {windowsHide:true,timeout:5000,maxBuffer:65536}, (err,stdout) => {
+          if (err) return resolve([]);
+          try {resolve([].concat(JSON.parse(stdout || '[]')));} catch (_) {resolve([]);}
+        });
+    });
+    const adapter = (id) => cards.find(card => id === 'h264_amf' ? /VEN_1002/i.test(card.PNPDeviceID) :
+      id === 'h264_nvenc' ? /VEN_10DE/i.test(card.PNPDeviceID) :
+      id === 'h264_qsv' ? /VEN_8086/i.test(card.PNPDeviceID) : false);
     return {
       available: info.available,
       encoder: info.encoder ? info.encoder.label : null,
       supported: info.supported.map((item) => item.label),
+      gpuOptions: info.supported.filter(item => item.id === 'libx264' || !cards.length || !!adapter(item.id))
+        .map(item => ({id:item.id, label:adapter(item.id)?.Name || item.label})),
       error: info.error
     };
   });

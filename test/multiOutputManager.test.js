@@ -23,6 +23,20 @@ const one={id:'facebook',name:'Facebook',outputUrl:'rtmps://example.invalid/rtmp
 const two={id:'youtube',name:'YouTube',outputUrl:'rtmps://example.invalid/live/key2'};
 
 describe('shared local encoder with independent RTMP publishers',()=>{
+  test('uses selected AMD Radeon GPU instead of automatic NVIDIA NVENC',async()=>{
+    const spawned=[];
+    const manager=new MultiOutputManager({spawnProcess:jest.fn((_path,args)=>{spawned.push({args,child:fakeProcess()});return spawned.at(-1).child})});
+    const selected=config([one]);
+    selected.runtime.supported=[{id:'h264_nvenc'},{id:'h264_amf'},{id:'libx264'}];
+    selected.runtime.encoder={id:'h264_nvenc'};
+    selected.output.encoderPreference='h264_amf';
+    await manager.start(selected);
+    expect(spawned[0].args).toContain('h264_amf');
+    expect(spawned[0].args).not.toContain('h264_nvenc');
+    expect(manager.currentEncoder.id).toBe('h264_amf');
+    await manager.stop();
+  });
+
   test('only one encode is used when adding a second destination',async()=>{
     const spawned=[];
     const manager=new MultiOutputManager({spawnProcess:jest.fn(()=>{const c=fakeProcess();spawned.push(c);return c})});

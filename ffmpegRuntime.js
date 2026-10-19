@@ -23,6 +23,18 @@ function choosePreferredEncoder(encoders) {
   return ENCODER_PREFERENCE.find((encoder) => encoders.has(encoder.id)) || null;
 }
 
+const ENCODER_CHOICES = new Set(['auto', ...ENCODER_PREFERENCE.map(item => item.id)]);
+function normalizedEncoderChoice(value) {
+  return ENCODER_CHOICES.has(value) ? value : 'auto';
+}
+function selectStreamingEncoder(runtime, preference = 'auto') {
+  const requested = normalizedEncoderChoice(preference);
+  if (requested === 'auto') return runtime?.encoder?.id || runtime?.supported?.[0]?.id || null;
+  if (!runtime?.supported?.some(encoder => encoder.id === requested))
+    throw new Error('The selected video encoder (' + requested + ') is not available. Choose a different GPU in Stream Setup.');
+  return requested;
+}
+
 function executableCandidates(options = {}) {
   const platform = options.platform || process.platform;
   const binaryName = platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
@@ -181,6 +193,8 @@ module.exports = {
   ENCODER_PREFERENCE,
   parseAvailableEncoders,
   choosePreferredEncoder,
+  normalizedEncoderChoice,
+  selectStreamingEncoder,
   executableCandidates,
   buildRtmpUrl,
   buildOutputArgs,

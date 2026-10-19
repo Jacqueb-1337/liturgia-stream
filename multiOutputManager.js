@@ -5,7 +5,7 @@
 // another platform to re-encode or lose its live program feed.
 const { EventEmitter } = require('events');
 const { spawn } = require('child_process');
-const { buildWebmOutputArgs } = require('./ffmpegRuntime');
+const { buildWebmOutputArgs, selectStreamingEncoder } = require('./ffmpegRuntime');
 
 const RETRY_MS = [0, 2000, 5000, 10000];
 const EBML_HEADER = 0x1a45dfa3;
@@ -100,7 +100,11 @@ class MultiOutputManager extends EventEmitter {
     if (this.state === 'stopping') throw new Error('Wait until the previous stream disconnects.');
     if (this.state === 'idle' || this.state === 'stopped') {
       this.config = { runtime: config.runtime, output: config.output };
-      this.encoderIndex = Math.max(0, config.runtime.supported.findIndex(e => e.id === config.runtime.encoder?.id));
+      const encoderId = selectStreamingEncoder(config.runtime, config.output?.encoderPreference);
+      if (!encoderId) throw new Error('No supported H.264 encoder is available.');
+      this.explicitEncoder = config.output?.encoderPreference && config.output.encoderPreference !== 'auto';
+      this.encoderIndex = config.runtime.supported.findIndex(e => e.id === encoderId);
+      this.diagnostic('encoder-selection', { requested: config.output?.encoderPreference || 'auto', selected: encoderId });
       this.stopRequested = false;
       this.encoderRetries = 0;
       this.targets.clear();
@@ -181,7 +185,7 @@ class MultiOutputManager extends EventEmitter {
         d.child = null;
         if (prior) this.terminateProcess(prior);
       }
-      if (/unknown encoder|no capable devices|error while opening encoder|cannot load/i.test(errorText)
+      if (!this.explicitEncoder && /unknown encoder|no capable devices|error while opening encoder|cannot load/i.test(errorText)
         && this.encoderIndex < this.config.runtime.supported.length - 1) this.encoderIndex++;
       const wait = RETRY_MS[Math.min(this.encoderRetries++, RETRY_MS.length - 1)];
       this.emitStatus('reconnecting', { retryInMs: wait, error: errorText || 'Encoder stopped.' });

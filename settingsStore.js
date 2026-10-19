@@ -2,10 +2,12 @@
 
 const fs = require('fs');
 const path = require('path');
+const { normalizedEncoderChoice } = require('./ffmpegRuntime');
+const { normalizedRenderingGpu } = require('./windowsGpuPreference');
 
 const DEFAULT_CONFIG = {
   destination: null,
-  output: { width: 1920, height: 1080, fps: 30, videoBitrateKbps: 6000, audioBitrateKbps: 160, audioSampleRate: 48000 },
+  output: { width: 1920, height: 1080, fps: 30, videoBitrateKbps: 6000, audioBitrateKbps: 160, audioSampleRate: 48000, encoderPreference: 'auto', renderingGpuPreference: 'system' },
   scenes: [
     { id: 'camera', name: 'Camera', cameraVisible: true, programVisible: false },
     { id: 'camera-program', name: 'Camera + Liturgia', cameraVisible: true, programVisible: true },
@@ -89,7 +91,7 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
       return {
         destination,
         destinations: savedDestinations(stored).map(publicDestination),
-        output: { ...DEFAULT_CONFIG.output, ...(stored.output || {}) },
+        output: { ...DEFAULT_CONFIG.output, ...(stored.output || {}), encoderPreference: normalizedEncoderChoice(stored.output?.encoderPreference), renderingGpuPreference: normalizedRenderingGpu(stored.output?.renderingGpuPreference) },
         devices: { cameraId: String(stored.devices?.cameraId || ''), microphoneId: String(stored.devices?.microphoneId || '') },
         scenes: configuredScenes(stored),
         activeSceneId: stored.activeSceneId || DEFAULT_CONFIG.activeSceneId
@@ -168,7 +170,7 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
 
     async saveOutput(output) {
       const previous = await readRaw();
-      const next = { ...DEFAULT_CONFIG.output, ...(output || {}) };
+      const next = { ...DEFAULT_CONFIG.output, ...(output || {}), encoderPreference: normalizedEncoderChoice(output?.encoderPreference), renderingGpuPreference: normalizedRenderingGpu(output?.renderingGpuPreference) };
       await writeRaw({ ...previous, output: next });
       return next;
     },

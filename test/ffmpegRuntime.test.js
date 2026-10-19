@@ -2,6 +2,8 @@ const path = require('path');
 const {
   parseAvailableEncoders,
   choosePreferredEncoder,
+  selectStreamingEncoder,
+  normalizedEncoderChoice,
   executableCandidates,
   buildRtmpUrl,
   buildOutputArgs,
@@ -26,6 +28,15 @@ describe('Liturgia Stream FFmpeg runtime', () => {
     expect(choosePreferredEncoder(new Set(['h264_amf', 'libx264']))).toEqual({ id: 'h264_amf', label: 'AMD AMF' });
     expect(choosePreferredEncoder(new Set(['libx264']))).toEqual({ id: 'libx264', label: 'Software H.264' });
     expect(choosePreferredEncoder(new Set())).toBeNull();
+  });
+
+  test('selects AMD integrated encoding explicitly and never falls back to NVIDIA', () => {
+    const runtime={encoder:{id:'h264_nvenc'},supported:[{id:'h264_nvenc'},{id:'h264_amf'},{id:'libx264'}]};
+    expect(selectStreamingEncoder(runtime,'auto')).toBe('h264_nvenc');
+    expect(selectStreamingEncoder(runtime,'h264_amf')).toBe('h264_amf');
+    expect(normalizedEncoderChoice('h264_amf')).toBe('h264_amf');
+    expect(normalizedEncoderChoice('arbitrary')).toBe('auto');
+    expect(()=>selectStreamingEncoder({encoder:runtime.encoder,supported:[{id:'h264_nvenc'}]},'h264_amf')).toThrow('not available');
   });
 
   test('checks configured and packaged Windows paths before PATH lookup', () => {

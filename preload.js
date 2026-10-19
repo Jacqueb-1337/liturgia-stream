@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('liturgiaStream', {
   saveDestination: (item) => ipcRenderer.invoke('stream:destination:save', item),
   deleteDestination: (id) => ipcRenderer.invoke('stream:destination:delete', id),
   saveQuality: (output) => ipcRenderer.invoke('stream:quality:save', output),
+  applyRenderingGpuPreference: (preference) => ipcRenderer.invoke('stream:rendering-gpu:apply', preference),
   openFacebookProducer: (mode, sourceId) => ipcRenderer.invoke('stream:facebook:open', mode, sourceId),
   getFacebookProducerSession: (sourceId) => ipcRenderer.invoke('stream:facebook:session', sourceId),
   sendOutputChunk: (data) => ipcRenderer.invoke('stream:output:chunk', data),

@@ -1505,6 +1505,16 @@ async function loadEncoderInfo() {
     infoElement.textContent = info.available
       ? 'Available in FFmpeg: ' + info.supported.join(', ') + '. One encoder is shared by all destinations.'
       : info.error;
+    const select = document.getElementById('encoder-gpu');
+    const hardwareNames = new Map((info.gpuOptions || []).map(item => [item.id, item.label]));
+    for (const option of select.options) {
+      if (option.value === 'auto' || option.value === 'libx264') continue;
+      option.disabled = !hardwareNames.has(option.value);
+      if (hardwareNames.has(option.value)) {
+        const suffix = option.value === 'h264_amf' ? 'AMD AMF' : option.value === 'h264_nvenc' ? 'NVIDIA NVENC' : 'Intel QSV';
+        option.textContent = hardwareNames.get(option.value) + ' (' + suffix + ')';
+      }
+    }
   } catch (error) { infoElement.textContent = 'Encoder detection failed: ' + error.message; }
 }
 
@@ -1522,6 +1532,8 @@ async function loadStreamConfig() {
     if (preset) document.getElementById('output-preset').value = preset[0];
     if (Number.isFinite(output.videoBitrateKbps)) document.getElementById('video-bitrate').value = output.videoBitrateKbps;
     if (Number.isFinite(output.audioBitrateKbps)) document.getElementById('audio-bitrate').value = output.audioBitrateKbps;
+    document.getElementById('encoder-gpu').value = output.encoderPreference || 'auto';
+    document.getElementById('rendering-gpu').value = output.renderingGpuPreference || 'system';
     destinationStatus.textContent = destinations.length
       ? destinations.length + ' destination(s) saved securely.' : 'Add a destination to begin.';
   } catch (error) { destinationStatus.textContent = 'Could not load saved settings: ' + error.message; }
@@ -1530,20 +1542,30 @@ async function loadStreamConfig() {
 document.getElementById('save-quality').addEventListener('click', async () => {
   const preset = presetOutput[document.getElementById('output-preset').value] || presetOutput['1080p30'];
   try {
+    const previous = await window.liturgiaStream.getConfig();
     const output = await window.liturgiaStream.saveQuality({
       ...preset,
       videoBitrateKbps: Number(document.getElementById('video-bitrate').value) || 6000,
       audioBitrateKbps: Number(document.getElementById('audio-bitrate').value) || 160,
-      audioSampleRate: 48000
+      audioSampleRate: 48000,
+      encoderPreference: document.getElementById('encoder-gpu').value,
+      renderingGpuPreference: document.getElementById('rendering-gpu').value
     });
+    let renderingNote = '';
+    if ((previous.output?.renderingGpuPreference || 'system') !== output.renderingGpuPreference) {
+      try {
+        const result = await window.liturgiaStream.applyRenderingGpuPreference(output.renderingGpuPreference);
+        renderingNote = result.applied ? ' Restart Stream to apply the Windows interface GPU preference.' : ' ' + result.reason;
+      } catch (gpuError) { renderingNote = ' Windows interface GPU preference could not be applied: ' + gpuError.message; }
+    }
     if (outputActive) {
       pendingSavedStreamConfig = { output };
       applyLiveSettingsButton.hidden = false;
-      destinationStatus.textContent = 'Quality saved. Apply it to restart the shared encoder, or leave the current stream running.';
+      destinationStatus.textContent = 'Quality saved. Apply it to restart the shared encoder, or leave the current stream running.' + renderingNote;
     } else {
       pendingSavedStreamConfig = null;
       applyLiveSettingsButton.hidden = true;
-      destinationStatus.textContent = 'Shared quality saved.';
+      destinationStatus.textContent = 'Shared quality saved.' + renderingNote;
     }
   } catch (error) { destinationStatus.textContent = error.message; }
 });
