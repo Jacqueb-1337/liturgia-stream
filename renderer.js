@@ -1627,16 +1627,9 @@ async function startOutputRecorder() {
   const scene = liveSceneSnapshot || currentScene();
   if (!scene) throw new Error('Choose a scene before going live.');
   if (sceneHasSource(scene, 'camera') && !cameraStream) await ensureCameraReady();
-  if (sceneHasSource(scene, 'program')) {
-    const ready = () => scene.custom
-      ? scene.layers.some(layer => layer.visible && layer.type === 'program' && programReceivers.get(layer.id)?.frame)
-      : !!programFrame;
-    // A newly taken scene's dedicated live receiver may load after the encoder.
-    for (let attempt = 0; !ready() && attempt < 40 && outputActive && !userStoppingOutput; attempt++) {
-      await new Promise(resolve => window.setTimeout(resolve, 150));
-    }
-    if (!ready()) throw new Error('Waiting for the live Liturgia Program source. Make sure Worship is presenting.');
-  }
+  // A Worship receiver can load its first frame after the output starts.
+  // Keep encoding the scene canvas while it connects; paintScene will begin
+  // compositing the source as soon as its first frame arrives.
   if (selectedDevices.microphoneId) await ensureMicrophoneReady();
 
   if (!liveProgramCanvas) {
@@ -1949,9 +1942,9 @@ async function checkLiveReadiness() {
   if (sceneHasSource(scene, 'camera') && !selectedDevices.cameraId) {
     throw new Error('This scene needs a camera. Select one on Video Devices, or choose Liturgia Fullscreen on Scenes.');
   }
-  if (sceneHasSource(scene, 'program') && (scene.custom
-    ? !scene.layers.some((layer) => layer.type === 'program' && layer.visible && programReceivers.get(layer.id)?.frame)
-    : !programFrame)) throw new Error('Waiting for Liturgia Program video. Make sure Worship is presenting.');
+  // Do not refuse to start just because the first Worship frame hasn't
+  // arrived yet. Stream owns the output canvas and can transmit it while
+  // the selected Worship program receiver initializes.
   return config;
 }
 
