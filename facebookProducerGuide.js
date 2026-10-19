@@ -15,6 +15,8 @@ function installProducerGuide() {
   let connected = false;
   let startedSelectingAt = 0;
   let keyHelp = false;
+  let softwareReconnectSent = false;
+  let softwareReconnectPending = false;
   const interactive = () => [...document.querySelectorAll('button,[role="button"],[role="radio"],label,a')];
   const name = el => (el.getAttribute('aria-label') || el.innerText || el.textContent || '').replace(/\s+/g,' ').trim();
   const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
@@ -34,6 +36,15 @@ function installProducerGuide() {
       overlay.remove();
       if (publish) { publish.classList.add('liturgia-target'); publish.scrollIntoView({block:'center',behavior:'smooth'}); }
       return;
+    }
+    if (!selected && softwareReconnectSent) softwareReconnectSent = false;
+    if (selected && !softwareReconnectSent && !softwareReconnectPending && !connected) {
+      softwareReconnectPending = true;
+      softwareReconnectSent = true;
+      window.liturgiaProducer.softwareSelected().then(result => {
+        if (!result?.ok) console.warn('[Liturgia Producer] Cannot reconnect:', result?.reason || 'No active output');
+      }).catch(error => console.warn('[Liturgia Producer] Reconnect failed:', error.message))
+        .finally(() => { softwareReconnectPending = false; });
     }
     if (selected && !startedSelectingAt) startedSelectingAt = Date.now();
     if (!connected && selected && Date.now()-startedSelectingAt > 20000) keyHelp = true;

@@ -260,6 +260,13 @@ app.whenReady().then(() => {
     openFacebookProducer(mainWindow, { mode, sourceId });
     return true;
   });
+  ipcMain.handle('stream:facebook:software-selected', () => {
+    const id = getActiveSourceId();
+    if (!id) return {ok:false,reason:'No Facebook destination selected.'};
+    // Reconnect only this RTMPS publisher. Preserve the shared encoder and
+    // all other active destinations, and do not publish the Facebook post.
+    return outputManager.reconnectDestination(id);
+  });
   ipcMain.handle('stream:facebook:cancel', async () => {
     const id=getActiveSourceId();
     if (id) await outputManager.stop(id);

@@ -178,6 +178,20 @@ class MultiOutputManager extends EventEmitter {
     this.emitStatus('connecting', { sourceId: d.id, name: d.name });
   }
 
+  reconnectDestination(id) {
+    const target = this.targets.get(id);
+    if (!target || this.stopRequested) return { ok: false, reason: 'Destination is not running in Stream.' };
+    if (target.timer !== null) this.clearTimeoutImpl(target.timer);
+    target.timer = null;
+    const prior = target.child;
+    target.child = null;
+    if (prior) { prior.stdin?.destroy(); try { prior.kill(); } catch (_) {} }
+    target.retry = 0;
+    this.diagnostic('producer-mode-reconnect', { sourceId:id, name:target.name });
+    this.startPublisher(target);
+    return { ok: true };
+  }
+
   startPublisher(target) {
     if (this.stopRequested || !this.targets.has(target.id)) return;
     const child = this.spawnProcess(this.config.runtime.executablePath, buildPublisherArgs(target.url), {

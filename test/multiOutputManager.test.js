@@ -43,6 +43,20 @@ describe('shared local encoder with independent RTMP publishers',()=>{
     expect(manager.state).toBe('stopped');
   });
 
+  test('reconnects only Facebook publisher when Producer switches to streaming software',async()=>{
+    const children=[];
+    const manager=new MultiOutputManager({spawnProcess:()=>{const c=fakeProcess();children.push(c);return c}});
+    await manager.start(config([one,two]));
+    expect(children).toHaveLength(3);
+    expect(manager.reconnectDestination('facebook')).toEqual({ok:true});
+    expect(children).toHaveLength(4);
+    expect(children[1].kill).toHaveBeenCalledTimes(1);
+    expect(children[0].kill).not.toHaveBeenCalled();
+    expect(children[2].kill).not.toHaveBeenCalled();
+    expect(manager.reconnectDestination('unknown').ok).toBe(false);
+    await manager.stop();
+  });
+
   test('never sends stale headerless WebM data to a restarted encoder',async()=>{
     const children=[];
     let retry;
