@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, session, safeStorage, dialog } = require('e
 const { createSettingsStore } = require('./settingsStore');
 const { executableCandidates, probeFirstAvailable, buildRtmpUrl } = require('./ffmpegRuntime');
 const { MultiOutputManager } = require('./multiOutputManager');
-const { openFacebookProducer, updateFacebookProducer, getActiveSourceId, hasValidProducerSession } = require('./facebookProducerController');
+const { openFacebookProducer, closeFacebookProducer, updateFacebookProducer, getActiveSourceId, hasValidProducerSession } = require('./facebookProducerController');
 const { createUpdateService } = require('./updateService');
 const { autoUpdater } = require('electron-updater');
 
@@ -187,7 +187,12 @@ function createWindow() {
     }
   });
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    // A hidden Producer window still counts as an Electron window. Make sure
+    // closing the primary application quits normally on Windows/Linux.
+    if (process.platform !== 'darwin') app.quit();
+  });
 }
 
 app.whenReady().then(() => {
@@ -248,11 +253,16 @@ app.whenReady().then(() => {
     return starting;
   });
   ipcMain.handle('stream:output:chunk', (_event, data) => outputManager.writeChunk(data));
-  ipcMain.handle('stream:output:stop', (_event, id = null) => outputManager.stop(id));
+  ipcMain.handle('stream:output:stop', async (_event, id = null) => {
+    await outputManager.stop(id);
+    // Explicit user stop ends the corresponding hidden Producer session.
+    if (id === null || id === getActiveSourceId()) closeFacebookProducer(id);
+  });
   ipcMain.handle('stream:output:status:get', () => outputManager.snapshot());
   ipcMain.handle('stream:destination:save', (_event, item) => settingsStore.saveDestination(item));
   ipcMain.handle('stream:destination:delete', async (_event, id) => {
     await outputManager.stop(id);
+    closeFacebookProducer(id);
     return settingsStore.deleteDestination(id);
   });
   ipcMain.handle('stream:quality:save', (_event, output) => settingsStore.saveOutput(output));
@@ -274,6 +284,7 @@ app.whenReady().then(() => {
   ipcMain.handle('stream:facebook:cancel', async () => {
     const id=getActiveSourceId();
     if (id) await outputManager.stop(id);
+    closeFacebookProducer(id);
     return true;
   });
   ipcMain.handle('stream:facebook:use-key', async (_event, suppliedKey) => {
@@ -377,5 +388,7 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  // The hidden Producer BrowserWindow must not prevent macOS from reopening
+  // the main Stream UI when the user activates the application.
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
 });
