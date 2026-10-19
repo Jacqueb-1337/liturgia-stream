@@ -26,7 +26,7 @@ function buildSharedEncoderArgs(output, encoder) {
 
 function buildPublisherArgs(url) {
   return [
-    '-hide_banner', '-loglevel', 'warning', '-nostdin',
+    '-hide_banner', '-loglevel', 'verbose', '-nostdin',
     '-fflags', '+genpts+discardcorrupt', '-probesize', '1500000',
     '-analyzeduration', '5000000', '-f', 'mpegts', '-i', 'pipe:0',
     '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy',
@@ -55,6 +55,33 @@ class MultiOutputManager extends EventEmitter {
   }
 
   diagnostic(category, details = {}) { this.emit('diagnostic', { category, ...details }); }
+
+  terminateProcess(child) {
+    if (!child) return Promise.resolve();
+    // Some Windows FFmpeg executables (notably Chocolatey shims) launch a
+    // child process. Kill the entire tree *before* closing stdin, which could
+    // otherwise exit the shim first and orphan the actual RTMPS publisher.
+    if (process.platform === 'win32' && Number.isInteger(child.pid) && child.pid > 0) {
+      return new Promise(resolve => {
+        try {
+          const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'],
+            { windowsHide: true, stdio: 'ignore' });
+          let done = false;
+          const finish = failed => {
+            if (done) return;
+            done = true;
+            if (failed) { try { child.kill(); } catch (_) {} }
+            resolve();
+          };
+          killer.once('error', () => finish(true));
+          killer.once('close', code => finish(code !== 0));
+        } catch (_) { try { child.kill(); } catch (_) {} resolve(); }
+      });
+    }
+    try { child.stdin?.destroy(); } catch (_) {}
+    try { child.kill(); } catch (_) {}
+    return Promise.resolve();
+  }
 
   emitStatus(state, details = {}) {
     this.diagnostic('state', {state, ...details});
@@ -108,7 +135,7 @@ class MultiOutputManager extends EventEmitter {
         if (!sink?.writable || sink.destroyed) continue;
         if (sink.writableLength > MAX_PUBLISH_BUFFER) {
           target.error = 'The publisher cannot keep up with the encoded stream.';
-          try { target.child.kill(); } catch (_) {}
+          this.terminateProcess(target.child);
           continue;
         }
         try { sink.write(chunk); } catch (_) {}
@@ -152,7 +179,7 @@ class MultiOutputManager extends EventEmitter {
         d.timer = null;
         const prior = d.child;
         d.child = null;
-        if (prior) { try { prior.kill(); } catch (_) {} }
+        if (prior) this.terminateProcess(prior);
       }
       if (/unknown encoder|no capable devices|error while opening encoder|cannot load/i.test(errorText)
         && this.encoderIndex < this.config.runtime.supported.length - 1) this.encoderIndex++;
@@ -178,18 +205,27 @@ class MultiOutputManager extends EventEmitter {
     this.emitStatus('connecting', { sourceId: d.id, name: d.name });
   }
 
-  reconnectDestination(id) {
+  async reconnectDestination(id) {
     const target = this.targets.get(id);
     if (!target || this.stopRequested) return { ok: false, reason: 'Destination is not running in Stream.' };
+    if (target.state === 'live' && target.child) {
+      this.diagnostic('producer-mode-already-live', {sourceId:id, name:target.name});
+      return {ok:true, skipped:true};
+    }
+    if (target.reconnectPending) return {ok:true, skipped:true};
+    target.reconnectPending = true;
     if (target.timer !== null) this.clearTimeoutImpl(target.timer);
     target.timer = null;
     const prior = target.child;
     target.child = null;
-    if (prior) { prior.stdin?.destroy(); try { prior.kill(); } catch (_) {} }
+    if (prior) await this.terminateProcess(prior);
+    if (this.stopRequested || this.targets.get(id) !== target) return {ok:false,reason:'Facebook output was stopped.'};
     target.retry = 0;
     this.diagnostic('producer-mode-reconnect', { sourceId:id, name:target.name });
-    this.startPublisher(target);
-    return { ok: true };
+    try {
+      this.startPublisher(target);
+      return {ok:true};
+    } finally { target.reconnectPending = false; }
   }
 
   startPublisher(target) {
@@ -204,6 +240,7 @@ class MultiOutputManager extends EventEmitter {
     this.emitStatus('connecting', { sourceId: target.id, name: target.name });
     child.stdin?.on('error',error=>this.diagnostic('publisher-stdin-error',{sourceId:target.id,code:error.code,message:error.message}));
     let log = '', completed = false, progress = '', lastProgressLogged=0;
+    const openedAt = Date.now();
     child.stderr?.on('data', data => {
       const raw = String(data);
       if (/error|failed|invalid|denied|rejected|refused|io error|unable/i.test(raw) || Date.now()-lastProgressLogged>3000) {lastProgressLogged=Date.now();this.diagnostic('publisher-stderr',{sourceId:target.id,pid:child.pid,text:sanitize(raw)});}
@@ -221,9 +258,13 @@ class MultiOutputManager extends EventEmitter {
         }
       }
     });
-    const finish = () => {
+    const finish = (exitCode, signal) => {
       if (completed || target.child !== child) return;
       completed = true;
+      this.diagnostic('publisher-exit', {sourceId:target.id,pid:child.pid,
+        exitCode:typeof exitCode==='number'?exitCode:null,
+        signal:typeof signal==='string'?signal:null,
+        elapsedMs:Date.now()-openedAt,wasLive:target.state==='live',error:log || target.error || ''});
       target.child = null;
       if (this.stopRequested || !this.targets.has(target.id)) return;
       const delayMs = RETRY_MS[Math.min(target.retry++, RETRY_MS.length - 1)];
@@ -283,10 +324,7 @@ class MultiOutputManager extends EventEmitter {
       if (!target) return;
       this.targets.delete(id);
       if (target.timer !== null) this.clearTimeoutImpl(target.timer);
-      if (target.child) {
-        target.child.stdin?.destroy();
-        try { target.child.kill(); } catch (_) {}
-      }
+      if (target.child) this.terminateProcess(target.child);
       this.emitStatus('stopped', { sourceId: id, name: target.name });
       if (this.targets.size) return;
     }
@@ -297,19 +335,13 @@ class MultiOutputManager extends EventEmitter {
     this.encoderTimer = null;
     for (const target of this.targets.values()) {
       if (target.timer !== null) this.clearTimeoutImpl(target.timer);
-      if (target.child) {
-        target.child.stdin?.destroy();
-        try { target.child.kill(); } catch (_) {}
-      }
+      if (target.child) this.terminateProcess(target.child);
       this.emitStatus('stopped', { sourceId: target.id, name: target.name });
     }
     this.targets.clear();
     const child = this.encoder;
     this.encoder = null;
-    if (child) {
-      child.stdin?.destroy();
-      try { child.kill(); } catch (_) {}
-    }
+    if (child) this.terminateProcess(child);
     this.emitStatus('stopped');
   }
 

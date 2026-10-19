@@ -48,12 +48,24 @@ describe('shared local encoder with independent RTMP publishers',()=>{
     const manager=new MultiOutputManager({spawnProcess:()=>{const c=fakeProcess();children.push(c);return c}});
     await manager.start(config([one,two]));
     expect(children).toHaveLength(3);
-    expect(manager.reconnectDestination('facebook')).toEqual({ok:true});
+    expect(await manager.reconnectDestination('facebook')).toEqual({ok:true});
     expect(children).toHaveLength(4);
     expect(children[1].kill).toHaveBeenCalledTimes(1);
     expect(children[0].kill).not.toHaveBeenCalled();
     expect(children[2].kill).not.toHaveBeenCalled();
-    expect(manager.reconnectDestination('unknown').ok).toBe(false);
+    expect((await manager.reconnectDestination('unknown')).ok).toBe(false);
+    await manager.stop();
+  });
+
+  test('does not disrupt a healthy Facebook publisher when Producer selects software mode',async()=>{
+    const children=[];
+    const manager=new MultiOutputManager({spawnProcess:()=>{const c=fakeProcess();children.push(c);return c}});
+    await manager.start(config([one,two]));
+    children[1].stderr.emit('data','frame=20\n');
+    expect(manager.snapshot().sources.find(s=>s.id==='facebook').state).toBe('live');
+    expect(await manager.reconnectDestination('facebook')).toEqual({ok:true,skipped:true});
+    expect(children).toHaveLength(3);
+    expect(children[1].kill).not.toHaveBeenCalled();
     await manager.stop();
   });
 

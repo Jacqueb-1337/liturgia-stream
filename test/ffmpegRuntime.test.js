@@ -43,6 +43,13 @@ describe('Liturgia Stream FFmpeg runtime', () => {
     ]);
   });
 
+  test('prefers the real Chocolatey FFmpeg binary over its process-launching shim', () => {
+    const root = path.join('C:', 'ProgramData', 'chocolatey');
+    const candidates = executableCandidates({platform:'win32',chocolateyRoot:root});
+    expect(candidates[0]).toBe(path.join(root,'lib','ffmpeg','tools','ffmpeg','bin','ffmpeg.exe'));
+    expect(candidates[1]).toBe('ffmpeg.exe');
+  });
+
   test('reports supported encoders from an FFmpeg probe', async () => {
     const mockExecFile = (_file, _args, _options, callback) => {
       callback(null, ' V....D libx264 H.264\n V....D h264_nvenc NVIDIA encoder', '');

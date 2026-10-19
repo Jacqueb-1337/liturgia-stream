@@ -12,7 +12,10 @@ test('connection helper does not automatically publish and distinguishes publish
   expect(guide).toContain("mode === 'publish'");
   expect(guide).toContain("!el.hasAttribute('aria-current')");
   expect(guide).not.toMatch(/publish\.click\(/);
-  expect(controller).toContain("if(activeMode==='connect'){popup.close();return;}");
+  // An encoder reporting frames is not proof Facebook has accepted the live
+  // preview: keep Producer open to see a later rejection or confirm video.
+  expect(controller).not.toContain("if(activeMode==='connect'){popup.close();return;}");
+  expect(controller).toContain('isConnected=true');
   expect(controller).toContain('recordUrl(url)');
 });
 test('stream key recovery uses an explicitly selected key without accessing the clipboard',()=>{

@@ -32,7 +32,8 @@ function getEncoderInfo() {
       platform: process.platform,
       configuredPath: process.env.LITURGIA_FFMPEG_PATH,
       resourcesPath: process.resourcesPath,
-      appPath: __dirname
+      appPath: __dirname,
+      chocolateyRoot: process.env.ChocolateyInstall || 'C:\\ProgramData\\chocolatey'
     }));
   }
   return encoderProbe;
@@ -258,6 +259,9 @@ app.whenReady().then(() => {
   ipcMain.handle('stream:facebook:session', (_event, sourceId) => ({ valid: hasValidProducerSession(sourceId) }));
   ipcMain.handle('stream:facebook:open', (_event, mode = 'connect', sourceId = null) => {
     openFacebookProducer(mainWindow, { mode, sourceId });
+    const id = getActiveSourceId();
+    const actual = outputManager.snapshot().sources.find(source => source.id === id);
+    if (actual) updateFacebookProducer({sourceId:id,state:actual.state});
     return true;
   });
   ipcMain.handle('stream:facebook:software-selected', () => {

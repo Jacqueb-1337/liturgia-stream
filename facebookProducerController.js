@@ -76,9 +76,10 @@ function pushState(){
 function updateFacebookProducer(status){
   if(!popup||popup.isDestroyed()||!status?.sourceId||status.sourceId!==activeSourceId)return;
   if(status.state==='live'){
+    // FFmpeg reporting output frames is not proof that Producer has loaded
+    // its preview. Keep Producer open so the operator can verify the preview
+    // and observe an immediate disconnect/rejection from Meta.
     isConnected=true;
-    if(activeMode==='connect'){popup.close();return;}
-    popup.show();popup.focus();
   }else if(status.state==='reconnecting'||status.state==='connecting'){isConnected=false;}
   pushState();
 }

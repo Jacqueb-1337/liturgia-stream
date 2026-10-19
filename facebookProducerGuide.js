@@ -17,6 +17,8 @@ function installProducerGuide() {
   let keyHelp = false;
   let softwareReconnectSent = false;
   let softwareReconnectPending = false;
+  let softwareClickAttempted = false;
+  const guideStartedAt = Date.now();
   const interactive = () => [...document.querySelectorAll('button,[role="button"],[role="radio"],label,a')];
   const name = el => (el.getAttribute('aria-label') || el.innerText || el.textContent || '').replace(/\s+/g,' ').trim();
   const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
@@ -28,17 +30,31 @@ function installProducerGuide() {
     if (!overlay) return;
     const setup = target(/^set up live video$/i);
     const software = target(/^streaming software$/i);
-    const selected = software?.getAttribute('aria-checked') === 'true' || software?.getAttribute('aria-selected') === 'true';
+    const selected = !!software && (
+      software.getAttribute('aria-checked') === 'true' ||
+      software.getAttribute('aria-selected') === 'true' ||
+      software.getAttribute('data-state') === 'checked' ||
+      software.matches(':checked') ||
+      !!software.querySelector('input:checked,[aria-checked="true"],[aria-selected="true"]') ||
+      !!software.closest('label')?.querySelector('input:checked') ||
+      software.closest('[role="radio"]')?.getAttribute('aria-checked') === 'true'
+    );
     const copy = target(/^(copy stream key|copy key)$/i) || document.querySelector('[aria-label="Copy stream key"]');
     // Exclude the similarly named progress/navigation step, which is not a publish control.
     const publish = interactive().find(el => visible(el) && /^(go live|start live video)$/i.test(name(el)) && !el.hasAttribute('aria-current') && !el.closest('[role="navigation"]') && !el.closest('#liturgia-assistant'));
-    if (connected && mode === 'publish') {
+    if (connected) {
+      // Keep Producer open until the operator sees Facebook's actual preview.
+      // FFmpeg progress alone must never auto-close this window.
       overlay.remove();
-      if (publish) { publish.classList.add('liturgia-target'); publish.scrollIntoView({block:'center',behavior:'smooth'}); }
+      if (mode === 'publish' && publish) { publish.classList.add('liturgia-target'); publish.scrollIntoView({block:'center',behavior:'smooth'}); }
       return;
     }
-    if (!selected && softwareReconnectSent) softwareReconnectSent = false;
-    if (selected && !softwareReconnectSent && !softwareReconnectPending && !connected) {
+    if (!selected) { softwareReconnectSent = false; startedSelectingAt = 0; }
+    if (selected && !startedSelectingAt) startedSelectingAt = Date.now();
+    // Meta needs a moment to finish committing its streaming-software mode.
+    // Restarting the RTMPS publisher in the same tick can race that setup.
+    if (selected && Date.now() - startedSelectingAt >= 1800 &&
+        !softwareReconnectSent && !softwareReconnectPending && !connected) {
       softwareReconnectPending = true;
       softwareReconnectSent = true;
       window.liturgiaProducer.softwareSelected().then(result => {
@@ -47,9 +63,16 @@ function installProducerGuide() {
         .finally(() => { softwareReconnectPending = false; });
     }
     if (selected && !startedSelectingAt) startedSelectingAt = Date.now();
-    if (!connected && selected && Date.now()-startedSelectingAt > 20000) keyHelp = true;
+    // Still offer recovery when Meta's custom radio component does not expose
+    // a checked state that our DOM observer can recognize.
+    if (!connected && software && Date.now()-guideStartedAt > 15000) keyHelp = true;
     if (setup) { setup.classList.add('liturgia-target'); if (Date.now() - Number(setup.dataset.liturgiaClicked||0) > 3500) { setup.dataset.liturgiaClicked=String(Date.now()); setup.click(); } }
-    else if (software && !selected) { software.classList.add('liturgia-target'); if (Date.now() - Number(software.dataset.liturgiaClicked||0) > 3500) { software.dataset.liturgiaClicked=String(Date.now()); software.click(); } }
+    else if (software && !selected) {
+      software.classList.add('liturgia-target');
+      // Meta updates mode asynchronously. Repeated automated clicks can
+      // toggle away from the desired mode while RTMPS is still negotiating.
+      if (!softwareClickAttempted) { softwareClickAttempted = true; software.click(); }
+    }
     if (keyHelp && copy) { copy.classList.add('liturgia-target'); copy.scrollIntoView({block:'center',behavior:'smooth'}); }
     const msg = keyHelp ? 'Facebook connection is still pending. Choose how to continue.' : 'Connecting Liturgia Stream to Facebook…';
     // Preserve an in-progress pasted key instead of rebuilding the form every poll.

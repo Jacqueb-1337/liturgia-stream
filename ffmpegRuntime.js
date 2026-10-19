@@ -33,6 +33,10 @@ function executableCandidates(options = {}) {
     candidates.push(path.join(options.resourcesPath, binaryName));
   }
   if (options.appPath) candidates.push(path.join(options.appPath, 'ffmpeg', binaryName));
+  // Chocolatey's bin/ffmpeg.exe can be a shim that launches a second FFmpeg
+  // process. Prefer the actual binary so stopping one publisher stops it fully.
+  if (platform === 'win32' && options.chocolateyRoot)
+    candidates.push(path.join(options.chocolateyRoot, 'lib', 'ffmpeg', 'tools', 'ffmpeg', 'bin', binaryName));
   candidates.push(binaryName);
   return [...new Set(candidates)];
 }
