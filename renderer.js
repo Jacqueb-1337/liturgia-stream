@@ -1357,7 +1357,25 @@ function facebookHelpButton(item) {
   button.append(linkIcon);
   button.title = 'Open Facebook Live Producer to configure streaming software';
   button.setAttribute('aria-label', 'Open Facebook Live Producer for ' + item.name);
-  button.addEventListener('click', () => { void window.liturgiaStream.openFacebookProducer(facebookPublishRequested ? 'publish' : 'connect', item.id); });
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      // Opening Producer alone does not start the RTMPS output. When the
+      // destination is offline, start its output before guiding the user.
+      const running = await window.liturgiaStream.getOutputStatus();
+      const actual = running?.sources?.find(source => source.id === item.id);
+      if (!actual && destinationState(item.id) !== 'offline') {
+        // Recover a stale Connecting UI after the backend has stopped.
+        destinationStates.set(item.id, 'offline');
+        if (!running?.sources?.length) outputActive = false;
+      }
+      if (!actual) await toggleDestination(item.id);
+      if (destinationState(item.id) === 'offline') return;
+      await window.liturgiaStream.openFacebookProducer(facebookPublishRequested ? 'publish' : 'connect', item.id);
+    } catch (error) {
+      destinationStatus.textContent = 'Could not connect Facebook: ' + error.message;
+    } finally { button.disabled = false; }
+  });
   return button;
 }
 
