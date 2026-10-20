@@ -71,6 +71,31 @@ describe('shared local encoder with independent RTMP publishers',()=>{
     await manager.stop();
   });
 
+  test('recognizes FFmpeg stats and -progress mixed with carriage returns',async()=>{
+    const children=[];
+    const manager=new MultiOutputManager({spawnProcess:()=>{const c=fakeProcess();children.push(c);return c}});
+    const states=[];
+    manager.on('status',status=>{if(status.sourceId==='facebook')states.push(status.state)});
+    await manager.start(config([one]));
+    expect(manager.snapshot().sources[0].state).toBe('connecting');
+    children[1].stderr.emit('data','frame=  599 fps= 45 q=-1.0 time=00:00:19.98\rframe=599\nfps=45.33\nprogress=continue\n');
+    expect(manager.snapshot().sources[0].state).toBe('live');
+    expect(states.filter(x=>x==='live')).toHaveLength(1);
+    children[1].stderr.emit('data','frame=  600 fps=30\rframe=600\n');
+    expect(states.filter(x=>x==='live')).toHaveLength(1);
+    await manager.stop();
+  });
+
+  test('recognizes a frame field split between stderr chunks',async()=>{
+    const children=[];
+    const manager=new MultiOutputManager({spawnProcess:()=>{const c=fakeProcess();children.push(c);return c}});
+    await manager.start(config([one]));
+    children[1].stderr.emit('data','frame=  12 fps=24\rfram');
+    children[1].stderr.emit('data','e=12\nfps=24\n');
+    expect(manager.snapshot().sources[0].state).toBe('live');
+    await manager.stop();
+  });
+
   test('does not disrupt a healthy Facebook publisher when Producer selects software mode',async()=>{
     const children=[];
     const manager=new MultiOutputManager({spawnProcess:()=>{const c=fakeProcess();children.push(c);return c}});

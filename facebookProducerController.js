@@ -97,7 +97,15 @@ function openFacebookProducer(mainWindow, options = {}) {
     try {await win.webContents.executeJavaScript('('+installProducerGuide.toString()+')()',true);}catch (_){}
     pushState();
   };
-  win.webContents.on('did-finish-load',()=>{recordUrl(win.webContents.getURL());void inject();});
+  win.webContents.on('did-finish-load',()=>{
+    recordUrl(win.webContents.getURL());
+    void inject();
+    if (isConnected) scheduleBackgroundHide();
+  });
+  // The FFmpeg publisher can become ready before Electron shows Producer.
+  // In that case the original hide scheduling attempt does nothing; retry
+  // when the native window actually becomes visible.
+  win.on('show',()=>{if(isConnected) scheduleBackgroundHide();});
   win.webContents.on('did-navigate-in-page',(_e,url)=>{recordUrl(url);void inject();});
   win.webContents.on('did-navigate',(_e,url)=>recordUrl(url));
   win.webContents.on('will-navigate',(event,url)=>{

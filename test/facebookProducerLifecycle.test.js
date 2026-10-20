@@ -37,7 +37,7 @@ beforeEach(()=>{
       this.webContents.emit('did-finish-load');
       return Promise.resolve();
     }
-    show(){this.shown=true;}
+    show(){this.shown=true;this.emit('show');}
     hide(){this.shown=false;}
     focus(){}
     isVisible(){return this.shown;}
@@ -88,6 +88,19 @@ test('stable link hides, but does not destroy, the existing Producer tab',()=>{
   expect(controller.openFacebookProducer(null,{sourceId:'facebook',mode:'publish'})).toBe(win);
   expect(win.isVisible()).toBe(true);
   expect(win.loaded).toHaveLength(1);
+});
+
+test('schedules the hidden page after an already transmitting output opens its window',()=>{
+  jest.useFakeTimers();
+  const win=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'connect'});
+  win.shown=false; // Window has not become visible yet.
+  controller.updateFacebookProducer({sourceId:'facebook',state:'live'});
+  jest.advanceTimersByTime(13000);
+  expect(win.isDestroyed()).toBe(false);
+  win.show(); // Electron finally shows the Producer window.
+  jest.advanceTimersByTime(12000);
+  expect(win.isVisible()).toBe(false);
+  expect(win.isDestroyed()).toBe(false);
 });
 
 test('persists source-specific session URLs and restores the established ID',()=>{

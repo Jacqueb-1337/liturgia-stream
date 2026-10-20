@@ -250,14 +250,20 @@ class MultiOutputManager extends EventEmitter {
       if (/error|failed|invalid|denied|rejected|refused|io error|unable/i.test(raw) || Date.now()-lastProgressLogged>3000) {lastProgressLogged=Date.now();this.diagnostic('publisher-stderr',{sourceId:target.id,pid:child.pid,text:sanitize(raw)});}
       if (/error|failed|invalid|denied|rejected|refused|io error|unable/i.test(raw)) log = sanitize(raw);
       progress += raw;
-      const lines = progress.split(/\r?\n/);
-      progress = lines.pop() || '';
+      // -stats prints frame=...\r while -progress prints frame=...\n.
+      // Both share stderr. If we only split on '\n', the stats line and
+      // progress record are fused and Number('500 fps=...') becomes NaN,
+      // leaving a healthy transmitting publisher stuck at Connecting.
+      const lines = progress.split(/[\r\n]+/);
+      progress = (lines.pop() || '').slice(-1024);
       for (const line of lines) {
-        const pivot = line.indexOf('=');
-        if (pivot < 0 || line.slice(0, pivot) !== 'frame') continue;
-        if ((Number(line.slice(pivot + 1)) || 0) > 0 && target.state !== 'live') {
+        const frameMatch = /^frame\s*=\s*(\d+)(?:\s|$)/.exec(line.trim());
+        if (!frameMatch) continue;
+        if (Number(frameMatch[1]) > 0 && target.state !== 'live') {
           target.state = 'live';
           target.retry = 0;
+          this.diagnostic('publisher-transmitting', {sourceId:target.id,pid:child.pid,frames:Number(frameMatch[1]),elapsedMs:Date.now()-openedAt});
+          // Transmitting bytes is not proof the Meta Producer preview is live.
           this.emitStatus('live', { sourceId: target.id, name: target.name });
         }
       }
