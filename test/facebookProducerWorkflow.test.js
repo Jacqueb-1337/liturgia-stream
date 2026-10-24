@@ -26,3 +26,19 @@ test('stream key recovery uses an explicitly selected key without accessing the 
   expect(handler).toContain('settingsStore.saveDestination');
   expect(handler).toContain('outputManager.stop(id)');
 });
+test('Producer retries even when Meta omits tab selection attributes', () => {
+  const guide = src('facebookProducerGuide.js');
+  expect(guide).toContain('softwarePanelVisible');
+  expect(guide).toContain('selected || softwareClickAttempted');
+  expect(guide).toContain('softwareReconnectSent = true');
+});
+test('Producer recovery does not repeatedly scroll to the key button', () => {
+  const guide = src('facebookProducerGuide.js');
+  expect(guide).toContain('lastScrolledTarget !== copy');
+});
+test('all Facebook Producer entry points initialize the destination output', () => {
+  const renderer = src('renderer.js');
+  expect(renderer).toContain('await openFacebookWithOutput(item)');
+  expect(renderer).toContain('await openFacebookWithOutput(source)');
+  expect(renderer).toContain('await toggleDestination(item.id)');
+});

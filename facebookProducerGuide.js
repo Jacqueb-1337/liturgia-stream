@@ -18,6 +18,8 @@ function installProducerGuide() {
   let softwareReconnectSent = false;
   let softwareReconnectPending = false;
   let softwareClickAttempted = false;
+  let lastScrolledTarget = null;
+  let reconnectFailure = '';
   const guideStartedAt = Date.now();
   const interactive = () => [...document.querySelectorAll('button,[role="button"],[role="radio"],label,a')];
   const name = el => (el.getAttribute('aria-label') || el.innerText || el.textContent || '').replace(/\s+/g,' ').trim();
@@ -30,42 +32,56 @@ function installProducerGuide() {
     if (!overlay) return;
     const setup = target(/^set up live video$/i);
     const software = target(/^streaming software$/i);
-    const selected = !!software && (
+    // Facebook's custom tab is sometimes visually active without exposing
+    // aria-checked. The streaming setup panel is stronger evidence that the
+    // software mode is already active, so do not click it again in that case.
+    const softwarePanelVisible = /streaming software setup|connect streaming software to go live/i.test(document.body?.innerText || '');
+    const selected = softwarePanelVisible || (!!software && (
       software.getAttribute('aria-checked') === 'true' ||
       software.getAttribute('aria-selected') === 'true' ||
+      software.getAttribute('aria-pressed') === 'true' ||
       software.getAttribute('data-state') === 'checked' ||
+      software.getAttribute('data-state') === 'active' ||
       software.matches(':checked') ||
       !!software.querySelector('input:checked,[aria-checked="true"],[aria-selected="true"]') ||
       !!software.closest('label')?.querySelector('input:checked') ||
       software.closest('[role="radio"]')?.getAttribute('aria-checked') === 'true'
-    );
+    ));
     const copy = target(/^(copy stream key|copy key)$/i) || document.querySelector('[aria-label="Copy stream key"]');
     // Exclude the similarly named progress/navigation step, which is not a publish control.
     const publish = interactive().find(el => visible(el) && /^(go live|start live video)$/i.test(name(el)) && !el.hasAttribute('aria-current') && !el.closest('[role="navigation"]') && !el.closest('#liturgia-assistant'));
     if (connected) {
-      // Keep Producer open until the operator sees Facebook's actual preview.
-      // FFmpeg progress alone must never auto-close this window.
+      // A transmitting publisher does not mean the public Go Live button was clicked.
       overlay.remove();
-      if (mode === 'publish' && publish) { publish.classList.add('liturgia-target'); publish.scrollIntoView({block:'center',behavior:'smooth'}); }
+      if (mode === 'publish' && publish) {
+        publish.classList.add('liturgia-target');
+        if (lastScrolledTarget !== publish) { publish.scrollIntoView({block:'center',behavior:'smooth'}); lastScrolledTarget = publish; }
+      }
       return;
     }
-    if (!selected) { softwareReconnectSent = false; startedSelectingAt = 0; }
-    if (selected && !startedSelectingAt) startedSelectingAt = Date.now();
-    // Meta needs a moment to finish committing its streaming-software mode.
-    // Restarting the RTMPS publisher in the same tick can race that setup.
-    if (selected && Date.now() - startedSelectingAt >= 1800 &&
-        !softwareReconnectSent && !softwareReconnectPending && !connected) {
+    // A successful click is enough to make one attempt even when Meta's
+    // custom radio tab never advertises a checked state in its DOM.
+    const ready = selected || softwareClickAttempted;
+    if (ready && !startedSelectingAt) startedSelectingAt = Date.now();
+    // Wait for Facebook to apply the selected software tab before reopening
+    // the publisher. Never spin up another reconnect on every 1.5s tick.
+    if (ready && Date.now() - startedSelectingAt >= 1800 &&
+        !softwareReconnectSent && !softwareReconnectPending) {
       softwareReconnectPending = true;
       softwareReconnectSent = true;
       window.liturgiaProducer.softwareSelected().then(result => {
-        if (!result?.ok) console.warn('[Liturgia Producer] Cannot reconnect:', result?.reason || 'No active output');
-      }).catch(error => console.warn('[Liturgia Producer] Reconnect failed:', error.message))
-        .finally(() => { softwareReconnectPending = false; });
+        if (!result?.ok) {
+          reconnectFailure = result?.reason || 'No active output';
+          console.warn('[Liturgia Producer] Cannot reconnect:', reconnectFailure);
+        } else reconnectFailure = '';
+      }).catch(error => {
+        reconnectFailure = error.message || 'Publisher retry failed';
+        console.warn('[Liturgia Producer] Reconnect failed:', reconnectFailure);
+      }).finally(() => { softwareReconnectPending = false; });
     }
-    if (selected && !startedSelectingAt) startedSelectingAt = Date.now();
     // Still offer recovery when Meta's custom radio component does not expose
     // a checked state that our DOM observer can recognize.
-    if (!connected && software && Date.now()-guideStartedAt > 15000) keyHelp = true;
+    if (!connected && (software || softwarePanelVisible) && Date.now()-guideStartedAt > 15000) keyHelp = true;
     if (setup) { setup.classList.add('liturgia-target'); if (Date.now() - Number(setup.dataset.liturgiaClicked||0) > 3500) { setup.dataset.liturgiaClicked=String(Date.now()); setup.click(); } }
     else if (software && !selected) {
       software.classList.add('liturgia-target');
@@ -73,14 +89,17 @@ function installProducerGuide() {
       // toggle away from the desired mode while RTMPS is still negotiating.
       if (!softwareClickAttempted) { softwareClickAttempted = true; software.click(); }
     }
-    if (keyHelp && copy) { copy.classList.add('liturgia-target'); copy.scrollIntoView({block:'center',behavior:'smooth'}); }
+    if (keyHelp && copy) {
+      copy.classList.add('liturgia-target');
+      if (lastScrolledTarget !== copy) { copy.scrollIntoView({block:'center',behavior:'smooth'}); lastScrolledTarget = copy; }
+    } else if (!keyHelp) lastScrolledTarget = null;
     const msg = keyHelp ? 'Facebook connection is still pending. Choose how to continue.' : 'Connecting Liturgia Stream to Facebook…';
     // Preserve an in-progress pasted key instead of rebuilding the form every poll.
     if (keyHelp && overlay.querySelector('input[aria-label="New Facebook stream key"]')) return;
     overlay.replaceChildren();
     const panel=document.createElement('div'); panel.className='panel';
     const title=document.createElement('div'); title.textContent=msg; panel.append(title);
-    const note=document.createElement('small'); note.textContent=keyHelp ? 'Check the preview and video-input status. You can retry with the page’s stream key, paste another key, or cancel this Facebook connection without affecting other destinations.' : 'Selecting Streaming software and waiting for the RTMPS connection. Other destinations remain active.';panel.append(note);
+    const note=document.createElement('small'); note.textContent=reconnectFailure ? 'Could not restart the Facebook publisher: ' + reconnectFailure + '. Check Stream’s destination status, or use the recovery actions below.' : keyHelp ? 'Check the preview and video-input status. You can retry with the page’s stream key, paste another key, or cancel this Facebook connection without affecting other destinations.' : 'Selecting Streaming software and waiting for the RTMPS connection. Other destinations remain active.';panel.append(note);
     if (keyHelp) {
       const actions=document.createElement('div'); actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin-top:15px;justify-content:center';
       const pasted=document.createElement('input'); pasted.type='password';pasted.autocomplete='off';pasted.placeholder='Paste a different stream key';pasted.setAttribute('aria-label','New Facebook stream key');

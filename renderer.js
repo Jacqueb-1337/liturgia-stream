@@ -1341,6 +1341,25 @@ function isFacebookDestination(item) {
   try { return /(^|\.)(facebook\.com|fbcdn\.net)$/i.test(new URL(item.server).hostname); }
   catch (_) { return false; }
 }
+async function openFacebookWithOutput(item) {
+  if (!item) throw new Error('Choose a Facebook destination first.');
+  const mode = facebookPublishRequested ? 'publish' : 'connect';
+  const running = await window.liturgiaStream.getOutputStatus();
+  const actual = running?.sources?.find(source => source.id === item.id);
+  if (!actual) {
+    // Recover a stale front-end Connecting status, then start capture and
+    // the RTMPS publisher together. Starting FFmpeg alone sends no frames.
+    destinationStates.set(item.id, 'offline');
+    if (!running?.sources?.length) outputActive = false;
+    await toggleDestination(item.id);
+  }
+  if (actual && destinationState(item.id) === 'offline') {
+    destinationStates.set(item.id, actual.state || 'connecting');
+    renderDestinationCards();
+  }
+  if (destinationState(item.id) === 'offline') throw new Error('Could not start Facebook output. Check the Stream destination status.');
+  await window.liturgiaStream.openFacebookProducer(mode, item.id);
+}
 function facebookHelpButton(item) {
   if (!isFacebookDestination(item)) return null;
   const current = destinationState(item.id);
@@ -1360,18 +1379,7 @@ function facebookHelpButton(item) {
   button.addEventListener('click', async () => {
     button.disabled = true;
     try {
-      // Opening Producer alone does not start the RTMPS output. When the
-      // destination is offline, start its output before guiding the user.
-      const running = await window.liturgiaStream.getOutputStatus();
-      const actual = running?.sources?.find(source => source.id === item.id);
-      if (!actual && destinationState(item.id) !== 'offline') {
-        // Recover a stale Connecting UI after the backend has stopped.
-        destinationStates.set(item.id, 'offline');
-        if (!running?.sources?.length) outputActive = false;
-      }
-      if (!actual) await toggleDestination(item.id);
-      if (destinationState(item.id) === 'offline') return;
-      await window.liturgiaStream.openFacebookProducer(facebookPublishRequested ? 'publish' : 'connect', item.id);
+      await openFacebookWithOutput(item);
     } catch (error) {
       destinationStatus.textContent = 'Could not connect Facebook: ' + error.message;
     } finally { button.disabled = false; }
@@ -1822,11 +1830,12 @@ window.liturgiaStream.onFacebookHelp(id => {
 document.getElementById('facebook-publish-guide').addEventListener('click', () => {
   facebookPublishRequested = true;
   renderDestinationCards();
-  streamStatusDetail.textContent = 'Facebook is receiving video. Click the pulsing link next to Facebook to open Producer and publish.';
+  streamStatusDetail.textContent = 'Click the pulsing Facebook link to connect in Producer. Publish only after Facebook shows a video preview.';
 });
-document.getElementById('facebook-producer-help').addEventListener('click', () => {
+document.getElementById('facebook-producer-help').addEventListener('click', async () => {
   const source = destinations.find(d => isFacebookDestination(d) && destinationState(d.id) === 'reconnecting') || destinations.find(isFacebookDestination);
-  void window.liturgiaStream.openFacebookProducer(facebookPublishRequested ? 'publish' : 'connect', source?.id);
+  try { await openFacebookWithOutput(source); }
+  catch (error) { streamStatusDetail.textContent = 'Facebook connection could not start: ' + error.message; }
 });
 document.getElementById('apply-scene-live').addEventListener('click', () => {
   if (!outputActive || !sceneChangesPending) return;
