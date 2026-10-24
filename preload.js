@@ -30,6 +30,14 @@ contextBridge.exposeInMainWorld('liturgiaStream', {
   saveQuality: (output) => ipcRenderer.invoke('stream:quality:save', output),
   applyRenderingGpuPreference: (preference) => ipcRenderer.invoke('stream:rendering-gpu:apply', preference),
   openFacebookProducer: (mode, sourceId) => ipcRenderer.invoke('stream:facebook:open', mode, sourceId),
+  recoverFacebookPageKey: (sourceId) => ipcRenderer.invoke('stream:facebook:recover-page', sourceId),
+  recoverFacebookPastedKey: (sourceId, key) => ipcRenderer.invoke('stream:facebook:recover-pasted', sourceId, key),
+  cancelFacebookConnection: () => ipcRenderer.invoke('stream:facebook:cancel'),
+  onFacebookRecoveryNeeded: (callback) => {
+    const listener = (_event, details) => callback(details);
+    ipcRenderer.on('stream:facebook:recovery-needed', listener);
+    return () => ipcRenderer.removeListener('stream:facebook:recovery-needed', listener);
+  },
   getFacebookProducerSession: (sourceId) => ipcRenderer.invoke('stream:facebook:session', sourceId),
   sendOutputChunk: (data) => ipcRenderer.invoke('stream:output:chunk', data),
   logDiagnostic: (category, details) => ipcRenderer.invoke('stream:diagnostic', category, details),

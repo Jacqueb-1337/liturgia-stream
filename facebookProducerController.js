@@ -1,5 +1,5 @@
 'use strict';
-const { BrowserWindow, app, shell } = require('electron');
+const { BrowserWindow, app, shell, clipboard } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { installProducerGuide } = require('./facebookProducerGuide');
@@ -7,6 +7,7 @@ const { isProducerUrl, hasProducerSessionId } = require('./facebookProducerSessi
 const HOME = 'https://www.facebook.com/live/producer/v2/';
 let popup = null;
 let activeMode = 'connect';
+let automationEnabled = true;
 let activeSourceId = null;
 let isConnected = false;
 let lastProducerUrl = HOME;
@@ -49,6 +50,54 @@ function recoverUrl() {
     lastProducerUrl === HOME ? 'Producer setup page' : 'saved session URL');
 }
 function getActiveSourceId(){return activeSourceId;}
+function isActiveProducerSender(sender) {
+  return !!popup && !popup.isDestroyed() && popup.webContents === sender;
+}
+async function readProducerPageKey(sourceId) {
+  if (sourceId !== activeSourceId || !popup || popup.isDestroyed())
+    throw new Error('Open Facebook Producer for this destination before choosing its page key.');
+  // Only inspect Meta's stream-key field. The value never crosses to the
+  // renderer, the console, or the diagnostics channel.
+  let key = await popup.webContents.executeJavaScript(`(() => {
+    const inputs = [...document.querySelectorAll('input,textarea')];
+    for (const field of inputs) {
+      const parent = field.closest('label') || field.parentElement?.parentElement;
+      const text = [field.getAttribute('aria-label'),field.getAttribute('placeholder'),
+        field.id,field.name,parent?.innerText?.slice(0,180)].join(' ');
+      const value = String(field.value || '').trim();
+      if (/stream\\s*key/i.test(text) && value.length >= 12 && value.length <= 1024)
+        return value;
+    }
+    return '';
+  })()`, true);
+  if (!key && clipboard) {
+    // Facebook sometimes renders the key in a custom non-input control.
+    // In that case explicitly invoke its Copy stream key button. A changed
+    // clipboard is required so we never mistake unrelated old clipboard text
+    // for the Facebook key. No key or clipboard contents are logged.
+    const before = clipboard.readText();
+    const clicked = await popup.webContents.executeJavaScript(`(() => {
+      const controls = [...document.querySelectorAll('button,[role="button"]')];
+      const copy = controls.find(button => {
+        const label = (button.getAttribute('aria-label') || button.innerText || '').trim();
+        const vicinity = button.parentElement?.parentElement?.innerText?.slice(0,180) || '';
+        return /^copy stream key$/i.test(label) ||
+          (/^copy$/i.test(label) && /stream\\s*key/i.test(vicinity));
+      });
+      if (!copy) return false;
+      copy.click();
+      return true;
+    })()`, true);
+    if (clicked) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      const copied = clipboard.readText().trim();
+      if (copied !== before && copied.length >= 12 && copied.length <= 1024)
+        key = copied;
+    }
+  }
+  if (!key) throw new Error('Facebook did not expose a readable stream key. Copy the key in Producer and use Paste key instead.');
+  return key;
+}
 function closeFacebookProducer(sourceId = null) {
   if (sourceId && sourceId !== activeSourceId) return false;
   clearHideTimer();
@@ -74,18 +123,24 @@ function openFacebookProducer(mainWindow, options = {}) {
   const requestedSourceId = options.sourceId || activeSourceId;
   // Never attach a different source to the previous source's live Producer page.
   if (popup && !popup.isDestroyed() && requestedSourceId !== activeSourceId) closeFacebookProducer();
-  activeMode = options.mode === 'publish' ? 'publish' : 'connect';
+  activeMode = options.mode === 'manual' ? 'manual' : options.mode === 'publish' ? 'publish' : 'connect';
+  automationEnabled = activeMode !== 'manual';
   activeSourceId = requestedSourceId;
   if (popup && !popup.isDestroyed()) {
     clearHideTimer();
-    popup.show(); popup.focus(); pushState();
-    if (isConnected) scheduleBackgroundHide();
+    if (automationEnabled) {
+      popup.hide();
+      if (isProducerUrl(popup.webContents.getURL())) {
+        void popup.webContents.executeJavaScript('('+installProducerGuide.toString()+')()',true)
+          .then(() => pushState()).catch(() => {});
+      }
+    } else { popup.show(); popup.focus(); pushState(); }
     return popup;
   }
   isConnected = false;
   producerOutputActive = false;
   recoverUrl();
-  const win=new BrowserWindow({width:1100,height:850,minWidth:780,minHeight:580,
+  const win=new BrowserWindow({show:!automationEnabled,width:1100,height:850,minWidth:780,minHeight:580,
     parent:mainWindow&&!mainWindow.isDestroyed()?mainWindow:undefined,
     title:'Liturgia Stream · Facebook connection',backgroundColor:'#111b25',autoHideMenuBar:true,
     webPreferences:{partition:'persist:liturgia-facebook',contextIsolation:true,sandbox:true,nodeIntegration:false,
@@ -94,7 +149,9 @@ function openFacebookProducer(mainWindow, options = {}) {
   popup=win;
   const inject=async()=>{
     if(win.isDestroyed() || !isProducerUrl(win.webContents.getURL()))return;
-    try {await win.webContents.executeJavaScript('('+installProducerGuide.toString()+')()',true);}catch (_){}
+    if (automationEnabled) {
+      try {await win.webContents.executeJavaScript('('+installProducerGuide.toString()+')()',true);}catch (_){}
+    }
     pushState();
   };
   win.webContents.on('did-finish-load',()=>{
@@ -132,7 +189,7 @@ function openFacebookProducer(mainWindow, options = {}) {
 }
 function pushState(){
   if(!popup||popup.isDestroyed())return;
-  void popup.webContents.executeJavaScript('window.__liturgiaGuide?.setState('+JSON.stringify({mode:activeMode,connected:isConnected})+')').catch(()=>{});
+  void popup.webContents.executeJavaScript('window.__liturgiaGuide?.setState('+JSON.stringify({mode:activeMode,connected:isConnected,automation:automationEnabled})+')').catch(()=>{});
 }
 function updateFacebookProducer(status){
   if(!popup||popup.isDestroyed()||!status?.sourceId||status.sourceId!==activeSourceId)return;
@@ -154,4 +211,4 @@ function updateFacebookProducer(status){
   }
   pushState();
 }
-module.exports={openFacebookProducer,closeFacebookProducer,updateFacebookProducer,getActiveSourceId,isProducerUrl,hasValidProducerSession};
+module.exports={openFacebookProducer,closeFacebookProducer,updateFacebookProducer,getActiveSourceId,isActiveProducerSender,readProducerPageKey,isProducerUrl,hasValidProducerSession};

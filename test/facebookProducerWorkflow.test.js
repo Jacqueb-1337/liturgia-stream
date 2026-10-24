@@ -1,52 +1,66 @@
-const fs=require('fs');const path=require('path');
-const src=name=>fs.readFileSync(path.join(__dirname,'..',name),'utf8');
-test('Producer is opened exclusively through the user-invoked IPC handler',()=>{
-  const main=src('main.js');
-  expect(main).toMatch(/ipcMain\.handle\('stream:facebook:open'/);
-  expect(main).not.toMatch(/destinations\.some\([^\n]*openFacebookProducer/);
-  expect(main).not.toMatch(/facebookPromptedAt\.set\([\s\S]{0,65}openFacebookProducer\(/);
+const fs = require('fs');
+const path = require('path');
+const src = name => fs.readFileSync(path.join(__dirname,'..',name),'utf8');
+
+test('Facebook link always exists and launches a hidden Producer session', () => {
+  const renderer = src('renderer.js');
+  const controller = src('facebookProducerController.js');
+  expect(renderer).toContain('if (!isFacebookDestination(item)) return null;');
+  expect(renderer).not.toContain('if (!needsHelp) return null;');
+  expect(renderer).toContain("const mode = 'connect'");
+  expect(controller).toContain('show:!automationEnabled');
+  expect(controller).toContain('if (automationEnabled) {');
+  expect(controller).toContain('popup.hide()');
 });
-test('connection helper does not automatically publish and distinguishes publish from connect',()=>{
-  const guide=src('facebookProducerGuide.js');
-  const controller=src('facebookProducerController.js');
-  expect(guide).toContain("mode === 'publish'");
-  expect(guide).toContain("!el.hasAttribute('aria-current')");
+test('manual Producer is accessed separately from the Sources tab', () => {
+  const html = src('index.html');
+  const renderer = src('renderer.js');
+  const controller = src('facebookProducerController.js');
+  expect(html).toContain('data-page="sources"');
+  expect(html).toContain('facebook-manual-open');
+  expect(renderer).toContain("openFacebookProducer('manual', id)");
+  expect(controller).toContain("activeMode = options.mode === 'manual'");
+  expect(controller).toContain('automationEnabled = activeMode !==');
+});
+test('Producer automation never renders an overlay or clicks the public Go Live button', () => {
+  const guide = src('facebookProducerGuide.js');
+  expect(guide).not.toContain('liturgia-assistant');
+  expect(guide).not.toContain('scrollIntoView');
   expect(guide).not.toMatch(/publish\.click\(/);
-  // An encoder reporting frames is not proof Facebook has accepted the live
-  // preview: keep Producer open to see a later rejection or confirm video.
-  expect(controller).not.toContain("if(activeMode==='connect'){popup.close();return;}");
-  expect(controller).toContain('isConnected=true');
-  expect(controller).toContain('recordUrl(url)');
+  expect(guide).toContain('requestRecovery(');
+  expect(guide).toContain('if (!enabled || connected');
 });
-test('stream key recovery uses an explicitly selected key without accessing the clipboard',()=>{
-  const main=src('main.js');
-  const handler=main.slice(main.indexOf("ipcMain.handle('stream:facebook:use-key'"),main.indexOf("ipcMain.handle('stream:encoder:info'"));
-  expect(handler).toContain('String(suppliedKey');
-  expect(handler).not.toContain('clipboard.readText');
+test('recovery UI belongs to the Liturgia renderer, not Facebook', () => {
+  const main = src('main.js');
+  const html = src('index.html');
+  const renderer = src('renderer.js');
+  expect(main).toContain("'stream:facebook:request-recovery'");
+  expect(main).toContain("isActiveProducerSender(event.sender)");
+  expect(html).toContain('facebook-recovery-dialog');
+  expect(html).toContain('facebook-recovery-page');
+  expect(html).toContain('facebook-recovery-pasted');
+  expect(html).toContain('facebook-recovery-cancel');
+  expect(renderer).toContain('onFacebookRecoveryNeeded');
+  expect(renderer).toContain('recoverFacebookPageKey(id)');
+  expect(renderer).toContain('recoverFacebookPastedKey(id, facebookRecoveryUi.key.value)');
+});
+test('stream key recovery keeps shared encoder and does not log key', () => {
+  const main = src('main.js');
+  const handler = main.slice(main.indexOf('async function recoverFacebookKey('),main.indexOf("ipcMain.handle('stream:encoder:info'"));
   expect(handler).toContain('settingsStore.saveDestination');
-  expect(handler).toContain('outputManager.stop(id)');
+  expect(handler).toContain('outputManager.replaceDestination(sourceId, url)');
+  expect(handler).not.toContain('outputManager.stop(');
+  expect(handler).not.toContain('console.log(key)');
 });
-test('Producer retries even when Meta omits tab selection attributes', () => {
-  const guide = src('facebookProducerGuide.js');
-  expect(guide).toContain('softwarePanelVisible');
-  expect(guide).toContain('selected || softwareClickAttempted');
-  expect(guide).toContain('softwareReconnectSent = true');
-});
-test('Producer recovery does not repeatedly scroll to the key button', () => {
-  const guide = src('facebookProducerGuide.js');
-  expect(guide).toContain('lastScrolledTarget !== copy');
-});
-test('all Facebook Producer entry points initialize the destination output', () => {
+test('stream status button refreshes backend state and respects the clicked action', () => {
   const renderer = src('renderer.js');
-  expect(renderer).toContain('await openFacebookWithOutput(item)');
-  expect(renderer).toContain('await openFacebookWithOutput(source)');
-  expect(renderer).toContain('await toggleDestination(item.id)');
+  expect(renderer).toContain('const clickedToStop');
+  expect(renderer).toContain('if (clickedToStop !== (activeIds.size > 0)) return;');
+  expect(renderer).toContain("goLiveButton.textContent = anyActive ? 'Stop all outputs'");
+  expect(renderer).toContain('closeFacebookRecovery(status.sourceId)');
 });
-test('long Facebook error cannot push the help button off the live destination row', () => {
-  const css = src('styles.css');
-  const renderer = src('renderer.js');
+test('long Facebook errors cannot push help control off the destination row', () => {
+  const css=src('styles.css');
   expect(css).toMatch(/\.live-target-row \.destination-error-detail\s*\{[^}]*min-width:0/);
   expect(css).toMatch(/\.live-target-row > \.facebook-connection-help\s*\{[^}]*flex:0 0 30px/);
-  expect(renderer).toContain('failure.textContent = compactDestinationError(destinationErrors.get(d.id))');
-  expect(renderer).toContain('failure.title = destinationErrors.get(d.id)');
 });

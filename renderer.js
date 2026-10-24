@@ -1343,7 +1343,7 @@ function isFacebookDestination(item) {
 }
 async function openFacebookWithOutput(item) {
   if (!item) throw new Error('Choose a Facebook destination first.');
-  const mode = facebookPublishRequested ? 'publish' : 'connect';
+  const mode = 'connect';
   const running = await window.liturgiaStream.getOutputStatus();
   const actual = running?.sources?.find(source => source.id === item.id);
   if (!actual) {
@@ -1363,19 +1363,16 @@ async function openFacebookWithOutput(item) {
 function facebookHelpButton(item) {
   if (!isFacebookDestination(item)) return null;
   const current = destinationState(item.id);
-  const needsHelp = facebookSessionValid.get(item.id) !== true ||
-    facebookPublishRequested || facebookConnectionErrors.has(item.id) ||
-    current === 'reconnecting' || (current === 'connecting' && facebookConnectionStartedAt.has(item.id) && Date.now() - facebookConnectionStartedAt.get(item.id) >= 10000);
-  if (!needsHelp) return null;
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'facebook-connection-help';
+  if (current === 'reconnecting' || facebookConnectionErrors.has(item.id)) button.classList.add('needs-attention');
   const linkIcon = document.createElement('i');
   linkIcon.className = 'fa-solid fa-link';
   linkIcon.setAttribute('aria-hidden', 'true');
   button.append(linkIcon);
-  button.title = 'Open Facebook Live Producer to configure streaming software';
-  button.setAttribute('aria-label', 'Open Facebook Live Producer for ' + item.name);
+  button.title = 'Connect Facebook automatically in the background';
+  button.setAttribute('aria-label', 'Connect ' + item.name + ' automatically');
   button.addEventListener('click', async () => {
     button.disabled = true;
     try {
@@ -1387,6 +1384,28 @@ function facebookHelpButton(item) {
   return button;
 }
 
+function renderFacebookManualSources() {
+  const select = document.getElementById('facebook-manual-destination');
+  const button = document.getElementById('facebook-manual-open');
+  if (!select || !button) return;
+  const prior = select.value;
+  const options = destinations.filter(isFacebookDestination);
+  select.replaceChildren();
+  for (const item of options) {
+    const option = document.createElement('option');
+    option.value = item.id;
+    option.textContent = item.name;
+    select.append(option);
+  }
+  if (options.some(item => item.id === prior)) select.value = prior;
+  button.disabled = !options.length;
+  if (!options.length) {
+    const placeholder = document.createElement('option');
+    placeholder.textContent = 'Configure Facebook in Stream Setup first';
+    placeholder.value = '';
+    select.append(placeholder);
+  }
+}
 function renderDestinationCards() {
   destinationGrid.replaceChildren();
   for (const item of destinations) {
@@ -1441,6 +1460,7 @@ function renderDestinationCards() {
   add.addEventListener('click', () => openDestinationEditor(null));
   destinationGrid.append(add);
   if (typeof renderLiveDestinations === 'function') renderLiveDestinations();
+  renderFacebookManualSources();
 }
 
 function openDestinationEditor(id) {
@@ -1793,11 +1813,11 @@ function renderLiveDestinations() {
     list.append(line);
   }
   const facebookPublishButton = document.getElementById('facebook-publish-guide');
-  if (facebookPublishButton) facebookPublishButton.hidden = !facebookPublishRequested || !destinations.some(isFacebookDestination);
+  if (facebookPublishButton) facebookPublishButton.hidden = true;
   const anyActive = destinations.some(d => destinationState(d.id) !== 'offline');
-  const allActive = destinations.length > 0 && destinations.every(d => destinationState(d.id) !== 'offline');
-  goLiveButton.textContent = allActive ? 'Stop all outputs' :
-    anyActive ? 'Connect remaining & start all' : 'Connect & start all';
+  // One active destination means this is a Stop button, never a Connect
+  // button. The click handler independently refreshes backend state.
+  goLiveButton.textContent = anyActive ? 'Stop all outputs' : 'Connect & start all';
 }
 async function toggleDestination(id) {
   facebookPublishRequested = false;
@@ -1826,6 +1846,74 @@ async function toggleDestination(id) {
     renderDestinationCards();
   }
 }
+const facebookRecoveryUi = {
+  dialog: document.getElementById('facebook-recovery-dialog'),
+  message: document.getElementById('facebook-recovery-message'),
+  status: document.getElementById('facebook-recovery-status'),
+  key: document.getElementById('facebook-recovery-key'),
+  page: document.getElementById('facebook-recovery-page'),
+  pasted: document.getElementById('facebook-recovery-pasted'),
+  cancel: document.getElementById('facebook-recovery-cancel')
+};
+let facebookRecoverySourceId = null;
+function closeFacebookRecovery(sourceId = null) {
+  if (sourceId && sourceId !== facebookRecoverySourceId) return;
+  if (facebookRecoveryUi.dialog.open) facebookRecoveryUi.dialog.close();
+  facebookRecoveryUi.key.value = '';
+  facebookRecoverySourceId = null;
+}
+window.liturgiaStream.onFacebookRecoveryNeeded(async ({sourceId, reason}) => {
+  const item = destinations.find(d => d.id === sourceId && isFacebookDestination(d));
+  if (!item) return;
+  const actual = await window.liturgiaStream.getOutputStatus();
+  if (actual.sources?.some(s => s.id === sourceId && s.state === 'live')) return;
+  facebookRecoverySourceId = sourceId;
+  facebookRecoveryUi.message.textContent = item.name + ': ' +
+    (reason || 'Facebook has not confirmed a video connection.') +
+    ' Choose the current Facebook stream key to retry this destination.';
+  facebookRecoveryUi.status.textContent = '';
+  if (!facebookRecoveryUi.dialog.open) facebookRecoveryUi.dialog.showModal();
+});
+async function applyFacebookRecovery(method) {
+  const id = facebookRecoverySourceId;
+  if (!id) return;
+  facebookRecoveryUi.page.disabled = true;
+  facebookRecoveryUi.pasted.disabled = true;
+  facebookRecoveryUi.status.textContent = 'Saving key and restarting the Facebook publisher…';
+  try {
+    const result = method === 'page'
+      ? await window.liturgiaStream.recoverFacebookPageKey(id)
+      : await window.liturgiaStream.recoverFacebookPastedKey(id, facebookRecoveryUi.key.value);
+    if (!result?.ok) throw new Error(result?.reason || 'The Facebook retry could not start.');
+    facebookRecoveryUi.status.textContent = 'Stream key saved. Reconnecting Facebook now. Other outputs remain active.';
+    facebookRecoveryUi.key.value = '';
+    destinationErrors.delete(id);
+    destinationStates.set(id, 'connecting');
+    renderDestinationCards();
+  } catch (error) {
+    facebookRecoveryUi.status.textContent = 'Could not retry: ' + error.message;
+  } finally {
+    facebookRecoveryUi.page.disabled = false;
+    facebookRecoveryUi.pasted.disabled = false;
+  }
+}
+facebookRecoveryUi.page.addEventListener('click', () => { void applyFacebookRecovery('page'); });
+facebookRecoveryUi.pasted.addEventListener('click', () => { void applyFacebookRecovery('pasted'); });
+facebookRecoveryUi.cancel.addEventListener('click', async () => {
+  facebookRecoveryUi.cancel.disabled = true;
+  try { await window.liturgiaStream.cancelFacebookConnection(); closeFacebookRecovery(); }
+  catch (error) { facebookRecoveryUi.status.textContent = error.message; }
+  finally { facebookRecoveryUi.cancel.disabled = false; }
+});
+document.getElementById('facebook-manual-open').addEventListener('click', async () => {
+  const id = document.getElementById('facebook-manual-destination').value;
+  if (!id) return;
+  const label = document.getElementById('facebook-manual-status');
+  try {
+    await window.liturgiaStream.openFacebookProducer('manual', id);
+    label.textContent = 'Facebook Producer opened for manual editing. No connection automation is running in this window.';
+  } catch (error) { label.textContent = 'Could not open Facebook Producer: ' + error.message; }
+});
 window.liturgiaStream.onFacebookHelp(id => {
   const d = destinations.find(x => x.id === id);
   if (!d) return;
@@ -1879,12 +1967,25 @@ async function handleOutputStatus(status) {
       }
       streamStatusLabel.textContent = 'Sending video';
       largeStatusDot.classList.add('live');
+      // Replace any stale failure text as soon as this publisher transmits.
+      const pending = destinations.filter(d => destinationState(d.id) === 'reconnecting').map(d => d.name);
+      streamStatusDetail.textContent = (status.name || 'Destination') + ' is sending video.' +
+        (pending.length ? ' Still reconnecting: ' + pending.join(', ') + '.' : '');
+      closeFacebookRecovery(status.sourceId);
     }
     if (status.state === 'reconnecting') {
-      streamStatusLabel.textContent = 'Destination reconnecting';
-      streamStatusDetail.textContent = (status.name || 'Destination') + ': ' + (status.error || 'Connection interrupted.') +
+      const liveNames = destinations.filter(d => destinationState(d.id) === 'live').map(d => d.name);
+      streamStatusLabel.textContent = liveNames.length ? 'Sending video (partial)' : 'Destination reconnecting';
+      if (!liveNames.length) largeStatusDot.classList.remove('live');
+      streamStatusDetail.textContent = (liveNames.length ? 'Sending to ' + liveNames.join(', ') + '. ' : '') +
+        (status.name || 'Destination') + ': ' + (status.error || 'Connection interrupted.') +
         ' Retrying in ' + Math.ceil((status.retryInMs || 0) / 1000) + ' seconds.';
+      if (facebookRecoveryUi.dialog.open && facebookRecoverySourceId === status.sourceId) {
+        facebookRecoveryUi.status.textContent = 'Facebook still cannot connect: ' +
+          compactDestinationError(status.error) + '. You can retry with a different key.';
+      }
     }
+    if (status.state === 'stopped') closeFacebookRecovery(status.sourceId);
     return;
   }
   if (status.state === 'awaiting-input') {
@@ -2037,11 +2138,24 @@ applyLiveSettingsButton.addEventListener('click', async () => {
 });
 
 goLiveButton.addEventListener('click', async () => {
-  facebookPublishRequested = true;
-  renderDestinationCards();
   if (applyingStreamSettings) return;
-  const remaining = destinations.filter(d => destinationState(d.id) === 'offline');
-  if (!remaining.length && outputActive) {
+  const clickedToStop = /^Stop all outputs$/i.test(goLiveButton.textContent.trim());
+  // Reconcile with the backend before deciding which confirmation to show.
+  // A stopped publisher must not turn a visible Stop button into Connect All.
+  const actual = await window.liturgiaStream.getOutputStatus();
+  const activeIds = new Set((actual.sources || []).map(source => source.id));
+  for (const d of destinations) {
+    const source = (actual.sources || []).find(item => item.id === d.id);
+    destinationStates.set(d.id, source?.state || 'offline');
+    if (source?.state === 'live') destinationErrors.delete(d.id);
+  }
+  outputActive = activeIds.size > 0;
+  renderDestinationCards();
+  // If the button's previous label was stale, only refresh it. Never turn
+  // a Stop click into a Connect action (or the reverse) without another click.
+  if (clickedToStop !== (activeIds.size > 0)) return;
+  const remaining = destinations.filter(d => !activeIds.has(d.id));
+  if (activeIds.size > 0) {
     if (!(await confirmAction('Disconnect every streaming destination?', 'Disconnect all'))) return;
     try { await stopLiveStream(); }
     catch (error) { streamStatusDetail.textContent = error.message; }

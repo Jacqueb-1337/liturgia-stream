@@ -20,7 +20,7 @@ beforeEach(()=>{
     constructor(options) {
       super();
       this.options=options;
-      this.shown=true;
+      this.shown=options.show !== false;
       this.destroyed=false;
       this.loaded=[];
       this.url='';
@@ -63,42 +63,32 @@ afterEach(()=>{
   fs.rmSync(tempDirectory,{recursive:true,force:true});
 });
 
-test('closing during connection hides Producer; Link reopens the same loaded tab',()=>{
+test('link opens Producer hidden, and repeated clicks reuse the same background session',()=>{
   const first=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'connect'});
   controller.updateFacebookProducer({sourceId:'facebook',state:'connecting'});
-  first.close();
-  expect(first.isDestroyed()).toBe(false);
   expect(first.isVisible()).toBe(false);
-  const reopened=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'connect'});
-  expect(reopened).toBe(first);
-  expect(reopened.isVisible()).toBe(true);
+  expect(first.options.show).toBe(false);
+  expect(controller.openFacebookProducer(null,{sourceId:'facebook',mode:'connect'})).toBe(first);
+  expect(first.isVisible()).toBe(false);
   expect(first.loaded).toHaveLength(1);
   expect(first.options.webPreferences.backgroundThrottling).toBe(false);
-  expect(controller.closeFacebookProducer('facebook')).toBe(true);
-  expect(first.isDestroyed()).toBe(true);
 });
 
-test('stable link hides, but does not destroy, the existing Producer tab',()=>{
-  jest.useFakeTimers();
+test('manual Sources action reveals existing session; link returns it to background',()=>{
   const win=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'connect'});
-  controller.updateFacebookProducer({sourceId:'facebook',state:'live'});
-  jest.advanceTimersByTime(12000);
-  expect(win.isDestroyed()).toBe(false);
-  expect(win.isVisible()).toBe(false);
-  expect(controller.openFacebookProducer(null,{sourceId:'facebook',mode:'publish'})).toBe(win);
+  expect(controller.openFacebookProducer(null,{sourceId:'facebook',mode:'manual'})).toBe(win);
   expect(win.isVisible()).toBe(true);
+  controller.updateFacebookProducer({sourceId:'facebook',state:'live'});
+  expect(win.isVisible()).toBe(true);
+  expect(controller.openFacebookProducer(null,{sourceId:'facebook',mode:'connect'})).toBe(win);
+  expect(win.isVisible()).toBe(false);
   expect(win.loaded).toHaveLength(1);
 });
 
-test('schedules the hidden page after an already transmitting output opens its window',()=>{
-  jest.useFakeTimers();
-  const win=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'connect'});
-  win.shown=false; // Window has not become visible yet.
-  controller.updateFacebookProducer({sourceId:'facebook',state:'live'});
-  jest.advanceTimersByTime(13000);
-  expect(win.isDestroyed()).toBe(false);
-  win.show(); // Electron finally shows the Producer window.
-  jest.advanceTimersByTime(12000);
+test('manually closing an active Producer session hides it without stopping output',()=>{
+  const win=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'manual'});
+  controller.updateFacebookProducer({sourceId:'facebook',state:'connecting'});
+  win.close();
   expect(win.isVisible()).toBe(false);
   expect(win.isDestroyed()).toBe(false);
 });

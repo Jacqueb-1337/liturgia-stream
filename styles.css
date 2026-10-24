@@ -260,7 +260,8 @@ body:has(#page-scenes.active) main {
 }
 .dock-add:hover { background: #363c3e; border-color: #596164; }
 @keyframes facebook-help-pulse { 0%,100% {box-shadow:0 0 0 0 #f6bd4f99;} 50% {box-shadow:0 0 0 5px #f6bd4f00;} }
-.facebook-connection-help { flex:0 0 auto; min-width:30px; min-height:30px; border:1px solid #d9a543; background:#382e1d; color:#ffda87; border-radius:7px; cursor:pointer; animation:facebook-help-pulse 1.2s ease-in-out infinite; }
+.facebook-connection-help { flex:0 0 auto; min-width:30px; min-height:30px; border:1px solid #d9a543; background:#382e1d; color:#ffda87; border-radius:7px; cursor:pointer; }
+.facebook-connection-help.needs-attention{animation:facebook-help-pulse 1.2s ease-in-out infinite}
 .facebook-connection-help:hover { background:#55401d; }
 .live-target-row { display:flex; align-items:center; gap:8px; }
 .live-target-row .facebook-connection-help { margin-left:auto; }
@@ -699,6 +700,16 @@ body:has(#page-scenes.active) main {
 .live-target-row > span:first-child{flex:0 1 105px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .live-target-row > .destination-state{flex:0 0 auto;white-space:nowrap}
 .live-target-row > .facebook-connection-help{flex:0 0 30px;margin-left:auto}
+.facebook-manual-panel{max-width:720px}
+.facebook-manual-panel select{display:block;max-width:420px;margin:9px 0 14px}
+.facebook-recovery-dialog{width:min(540px,calc(100vw - 32px));max-width:540px;padding:25px;border:1px solid #5b7d9a;border-radius:14px;background:#142536;color:white;box-shadow:0 18px 48px #0008}
+.facebook-recovery-dialog::backdrop{background:#030914b8}
+.facebook-recovery-dialog h2{font-size:20px;margin:0 0 12px}
+.facebook-recovery-dialog label{display:block;margin:14px 0 6px}
+.facebook-recovery-dialog input{display:block;box-sizing:border-box;width:100%;padding:11px;background:#091923;color:white;border:1px solid #7090ae;border-radius:7px}
+.facebook-recovery-actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:18px}
+.facebook-recovery-actions button{flex:1 1 140px}
+.facebook-recovery-dialog #facebook-recovery-status{min-height:20px;overflow-wrap:anywhere}
 #facebook-producer-help{margin-top:8px}
 @media(max-width:680px){.destination-grid{grid-template-columns:repeat(auto-fill,minmax(155px,1fr))}.quality-panel{padding:15px}}
 

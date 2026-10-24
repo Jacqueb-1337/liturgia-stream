@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, session, safeStorage, dialog } = require('e
 const { createSettingsStore } = require('./settingsStore');
 const { executableCandidates, probeFirstAvailable, buildRtmpUrl } = require('./ffmpegRuntime');
 const { MultiOutputManager } = require('./multiOutputManager');
-const { openFacebookProducer, closeFacebookProducer, updateFacebookProducer, getActiveSourceId, hasValidProducerSession } = require('./facebookProducerController');
+const { openFacebookProducer, closeFacebookProducer, updateFacebookProducer, getActiveSourceId, isActiveProducerSender, readProducerPageKey, hasValidProducerSession } = require('./facebookProducerController');
 const { createUpdateService } = require('./updateService');
 const { autoUpdater } = require('electron-updater');
 const { applyRenderingGpuPreference } = require('./windowsGpuPreference');
@@ -299,21 +299,47 @@ app.whenReady().then(() => {
     closeFacebookProducer(id);
     return true;
   });
-  ipcMain.handle('stream:facebook:use-key', async (_event, suppliedKey) => {
-    const id = getActiveSourceId();
-    if (!id) throw new Error('No Facebook destination is selected.');
+  ipcMain.handle('stream:facebook:request-recovery', (event, reason) => {
+    if (!isActiveProducerSender(event.sender)) return {ok:false};
+    const sourceId = getActiveSourceId();
+    const active = outputManager.snapshot().sources.find(item => item.id === sourceId);
+    if (!sourceId || active?.state === 'live') return {ok:false};
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('stream:facebook:recovery-needed', {
+        sourceId, reason: String(reason || 'Facebook has not accepted the connection.').slice(0,200)
+      });
+    }
+    return {ok:true};
+  });
+  async function recoverFacebookKey(sourceId, suppliedKey) {
+    if (!sourceId || sourceId !== getActiveSourceId())
+      throw new Error('The Facebook Producer session is no longer linked to this destination.');
     const key = String(suppliedKey || '').trim();
     if (key.length < 12 || key.length > 1024 || /\s/.test(key) || /^https?:/i.test(key))
-      throw new Error('Enter a valid stream key or choose the key shown in Facebook Producer.');
+      throw new Error('The stream key appears invalid. Check the key from Facebook Producer.');
     const config = await settingsStore.load();
-    const dest = config.destinations.find(d => d.id === id);
-    if (!dest) throw new Error('Facebook destination is unavailable.');
-    await settingsStore.saveDestination({ id, name: dest.name, server: dest.server, streamKey: key });
-    await outputManager.stop(id);
-    const credentials = await settingsStore.getDestinationCredentialsByIds([id]);
-    const runtime = await getEncoderInfo();
-    const mapped = credentials.map(d => ({id:d.id,name:d.name,outputUrl:buildRtmpUrl(d.server,d.streamKey)}));
-    return outputManager.start({runtime,output:config.output,destinations:mapped});
+    const dest = config.destinations.find(d => d.id === sourceId);
+    if (!dest) throw new Error('Facebook destination was not found.');
+    const url = buildRtmpUrl(dest.server, key);
+    // Restart only the Facebook RTMP publisher. Never stop the shared encoder
+    // or the MediaRecorder while recovering a key.
+    const active = outputManager.snapshot().sources.some(source => source.id === sourceId);
+    if (!active && ['idle','stopped'].includes(outputManager.state))
+      throw new Error('Connect the Facebook destination before recovering its key.');
+    await settingsStore.saveDestination({ id:sourceId, name:dest.name, server:dest.server, streamKey:key });
+    if (active) {
+      const result = await outputManager.replaceDestination(sourceId, url);
+      if (!result.ok) throw new Error(result.reason || 'Could not restart Facebook output.');
+    } else {
+      const runtime = await getEncoderInfo();
+      await outputManager.start({runtime,output:config.output,destinations:[{id:sourceId,name:dest.name,outputUrl:url}]});
+    }
+    return {ok:true,state:'connecting'};
+  }
+  ipcMain.handle('stream:facebook:recover-pasted', (_event, id, key) => recoverFacebookKey(id,key));
+  ipcMain.handle('stream:facebook:recover-page', async (_event, id) => {
+    const key = await readProducerPageKey(id);
+    return recoverFacebookKey(id,key);
   });
   ipcMain.handle('stream:encoder:info', async () => {
     const info = await getEncoderInfo();

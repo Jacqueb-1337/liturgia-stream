@@ -209,10 +209,21 @@ class MultiOutputManager extends EventEmitter {
     this.emitStatus('connecting', { sourceId: d.id, name: d.name });
   }
 
-  async reconnectDestination(id) {
+  async replaceDestination(id, outputUrl) {
+    const target = this.targets.get(id);
+    if (!target || this.stopRequested) return {ok:false,reason:'Destination is not currently running.'};
+    target.url = outputUrl;
+    target.error = '';
+    // A connection attempt already in progress reads target.url immediately
+    // before spawning, so it will use the latest key without restarting MPEGTS.
+    if (target.reconnectPending) return {ok:true,pending:true};
+    return this.reconnectDestination(id, true);
+  }
+
+  async reconnectDestination(id, force = false) {
     const target = this.targets.get(id);
     if (!target || this.stopRequested) return { ok: false, reason: 'Destination is not running in Stream.' };
-    if (target.state === 'live' && target.child) {
+    if (!force && target.state === 'live' && target.child) {
       this.diagnostic('producer-mode-already-live', {sourceId:id, name:target.name});
       return {ok:true, skipped:true};
     }

@@ -37,6 +37,7 @@
   <nav class="tabs" aria-label="Main sections">
     <button class="tab active" data-page="live">Live</button>
     <button class="tab" data-page="scenes">Scenes</button>
+    <button class="tab" data-page="sources">Sources</button>
     <button class="tab" data-page="video">Video Devices</button>
     <button class="tab" data-page="audio">Audio Devices</button>
     <button class="tab" data-page="stream">Stream Setup</button>
@@ -72,7 +73,7 @@
             <button class="button secondary wide" id="facebook-publish-guide" type="button" hidden>Go Live on Facebook</button>
             <button class="button secondary wide" id="apply-scene-live" hidden>Go Live with Changes</button>
             <div id="live-target-statuses" class="live-target-statuses"></div>
-            <button id="facebook-producer-help" class="button secondary wide" type="button" hidden>Open Facebook Live Producer</button>
+            <button id="facebook-producer-help" class="button secondary wide" type="button" hidden>Reconnect Facebook in background</button>
             <p class="helper" id="stream-status-detail">Choose a destination and devices, then go live.</p>
             <p class="stream-elapsed" id="stream-elapsed" hidden>Duration 00:00:00</p>
           </div>
@@ -175,6 +176,18 @@
       </div>
     </section>
 
+    <section class="page" id="page-sources">
+      <div class="page-heading"><div><p class="eyebrow">PLATFORMS</p><h1>Sources</h1><p class="muted">Open external platform controls when you need to edit a broadcast.</p></div></div>
+      <div class="device-card form-card facebook-manual-panel">
+        <h2>Facebook Live Producer</h2>
+        <p class="helper">Edit visibility, audience, description and other Facebook broadcast settings here. This opens the real Producer page visibly, without connection automation or an overlaid assistant. The link button on Live and Stream Setup connects automatically in the background.</p>
+        <label for="facebook-manual-destination">Facebook destination</label>
+        <select id="facebook-manual-destination"><option value="">No Facebook destination configured</option></select>
+        <button id="facebook-manual-open" class="button secondary" type="button">Open Facebook Producer settings</button>
+        <p id="facebook-manual-status" class="helper" role="status"></p>
+      </div>
+    </section>
+
     <section class="page" id="page-video">
       <div class="page-heading"><div><p class="eyebrow">INPUTS</p><h1>Video Devices</h1><p class="muted">Choose a camera or capture card for your service.</p></div><button class="button secondary" id="refresh-video">Refresh devices</button></div>
       <div class="device-card"><label for="video-device">Camera or capture card</label><select id="video-device"><option value="">No camera selected</option></select><p id="video-message" class="helper">Allow camera access to list available devices.</p><video id="camera-preview" autoplay muted playsinline hidden></video><button class="button secondary" id="enable-video">Check camera access</button></div>
@@ -248,6 +261,18 @@
         <button type="submit" class="button primary" id="save-destination">Save destination</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="facebook-recovery-dialog" class="facebook-recovery-dialog" aria-labelledby="facebook-recovery-title">
+    <h2 id="facebook-recovery-title">Facebook connection needs attention</h2>
+    <p id="facebook-recovery-message" class="helper">Facebook has not confirmed the video connection. Choose a stream key to retry.</p>
+    <p id="facebook-recovery-status" role="status" class="helper"></p>
+    <label for="facebook-recovery-key">Paste a stream key</label>
+    <input id="facebook-recovery-key" type="password" autocomplete="off" placeholder="Paste the current Facebook stream key">
+    <div class="facebook-recovery-actions">
+      <button id="facebook-recovery-page" class="button primary" type="button">Use key from this page</button>
+      <button id="facebook-recovery-pasted" class="button primary" type="button">Use pasted key</button>
+      <button id="facebook-recovery-cancel" class="button secondary" type="button">Cancel Facebook connection</button>
+    </div>
   </dialog>
   <dialog id="action-confirm" class="action-confirm" aria-labelledby="action-confirm-message">
     <p id="action-confirm-message"></p>

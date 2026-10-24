@@ -71,6 +71,21 @@ describe('shared local encoder with independent RTMP publishers',()=>{
     await manager.stop();
   });
 
+  test('recovering a Facebook key replaces only its publisher, preserving encoder and YouTube',async()=>{
+    const children=[];
+    const args=[];
+    const manager=new MultiOutputManager({spawnProcess:(_path,a)=>{args.push(a);const child=fakeProcess();children.push(child);return child}});
+    await manager.start(config([one,two]));
+    const next='rtmps://example.invalid/rtmp/new-facebook-key';
+    expect(await manager.replaceDestination('facebook',next)).toEqual({ok:true});
+    expect(children).toHaveLength(4);
+    expect(args[3].at(-1)).toBe(next);
+    expect(children[0].kill).not.toHaveBeenCalled();
+    expect(children[2].kill).not.toHaveBeenCalled();
+    expect(children[1].kill).toHaveBeenCalledTimes(1);
+    await manager.stop();
+  });
+
   test('recognizes FFmpeg stats and -progress mixed with carriage returns',async()=>{
     const children=[];
     const manager=new MultiOutputManager({spawnProcess:()=>{const c=fakeProcess();children.push(c);return c}});
