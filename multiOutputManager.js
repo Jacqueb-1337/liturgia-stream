@@ -243,7 +243,7 @@ class MultiOutputManager extends EventEmitter {
     target.error = '';
     this.emitStatus('connecting', { sourceId: target.id, name: target.name });
     child.stdin?.on('error',error=>this.diagnostic('publisher-stdin-error',{sourceId:target.id,code:error.code,message:error.message}));
-    let log = '', completed = false, progress = '', lastProgressLogged=0;
+    let log = '', failureHint = '', completed = false, progress = '', lastProgressLogged=0;
     const openedAt = Date.now();
     child.stderr?.on('data', data => {
       const raw = String(data);
@@ -257,6 +257,12 @@ class MultiOutputManager extends EventEmitter {
       const lines = progress.split(/[\r\n]+/);
       progress = (lines.pop() || '').slice(-1024);
       for (const line of lines) {
+        // The final FFmpeg line often just says "Operation not permitted".
+        // Preserve the preceding RTMP/TLS server reason, if any, so the
+        // operator can distinguish a rejected stream from network failure.
+        if (/(?:rtmp|server|tls|ssl|handshake|publish|auth|connect)/i.test(line) &&
+            /(?:error|fail|reject|denied|refused|invalid|forbidden|unauthoriz|expired)/i.test(line) &&
+            !/error opening output/i.test(line)) failureHint = sanitize(line).slice(-320);
         const frameMatch = /^frame\s*=\s*(\d+)(?:\s|$)/.exec(line.trim());
         if (!frameMatch) continue;
         if (Number(frameMatch[1]) > 0 && target.state !== 'live') {
@@ -279,7 +285,10 @@ class MultiOutputManager extends EventEmitter {
       if (this.stopRequested || !this.targets.has(target.id)) return;
       const delayMs = RETRY_MS[Math.min(target.retry++, RETRY_MS.length - 1)];
       target.state = 'reconnecting';
-      target.error = log || target.error || 'Destination closed the connection.';
+      const genericError = log || target.error || 'Destination closed the connection.';
+      target.error = failureHint && !genericError.includes(failureHint)
+        ? `${failureHint} | ${genericError}`.slice(-900)
+        : genericError;
       this.emitStatus('reconnecting', {
         sourceId: target.id, name: target.name,
         retryInMs: delayMs, error: target.error

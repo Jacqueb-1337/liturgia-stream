@@ -152,6 +152,19 @@ describe('shared local encoder with independent RTMP publishers',()=>{
     expect(dest.at(-1)).toBe(one.outputUrl);
   });
 
+  test('preserves the upstream RTMPS rejection reason ahead of FFmpeg generic output error', async()=>{
+    const children=[];
+    const manager=new MultiOutputManager({spawnProcess:()=>{const c=fakeProcess();children.push(c);return c},setTimeout:()=>1,clearTimeout:jest.fn()});
+    await manager.start(config([one]));
+    children[1].stderr.emit('data','[rtmp] Server error: publish rejected\n[out#0/flv] Error opening output: Operation not permitted\n');
+    children[1].emit('close',1);
+    const failed=manager.snapshot().sources.find(s=>s.id==='facebook');
+    expect(failed.state).toBe('reconnecting');
+    expect(failed.error).toContain('publish rejected');
+    expect(failed.error).toContain('Operation not permitted');
+    await manager.stop();
+  });
+
   test('hides stream destination credentials in errors',()=>{
     expect(sanitize('I/O error rtmps://example.com/rtmp/FB-secret')).not.toContain('FB-secret');
   });

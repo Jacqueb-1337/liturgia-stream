@@ -1760,6 +1760,12 @@ async function startOutputRecorder() {
 }
 
 
+function compactDestinationError(raw) {
+  const error = String(raw || '');
+  const reason = error.match(/Operation not permitted|Permission denied|Connection refused|Connection timed out|Connection reset|End of file|I\/O error|Invalid argument|Unauthorized|Forbidden|Authentication failed|TLS[^.\n]*/i);
+  if (reason) return reason[0].slice(0, 75);
+  return error.replace(/\[[^\]]+\]/g, '').replace(/Error opening output files?:?/gi, '').trim().slice(0, 90) || 'Connection failed';
+}
 function renderLiveDestinations() {
   const list = document.getElementById('live-target-statuses');
   if (!list) return;
@@ -1779,7 +1785,7 @@ function renderLiveDestinations() {
       const failure = document.createElement('span');
       failure.className = 'destination-error-detail';
       failure.title = destinationErrors.get(d.id);
-      failure.textContent = destinationErrors.get(d.id);
+      failure.textContent = compactDestinationError(destinationErrors.get(d.id));
       line.append(failure);
     }
     const fbHelp = facebookHelpButton(d);

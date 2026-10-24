@@ -42,3 +42,11 @@ test('all Facebook Producer entry points initialize the destination output', () 
   expect(renderer).toContain('await openFacebookWithOutput(source)');
   expect(renderer).toContain('await toggleDestination(item.id)');
 });
+test('long Facebook error cannot push the help button off the live destination row', () => {
+  const css = src('styles.css');
+  const renderer = src('renderer.js');
+  expect(css).toMatch(/\.live-target-row \.destination-error-detail\s*\{[^}]*min-width:0/);
+  expect(css).toMatch(/\.live-target-row > \.facebook-connection-help\s*\{[^}]*flex:0 0 30px/);
+  expect(renderer).toContain('failure.textContent = compactDestinationError(destinationErrors.get(d.id))');
+  expect(renderer).toContain('failure.title = destinationErrors.get(d.id)');
+});
