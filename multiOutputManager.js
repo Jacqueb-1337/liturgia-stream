@@ -8,6 +8,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { buildWebmOutputArgs, selectStreamingEncoder } = require('./ffmpegRuntime');
+const { StreamOutputManager } = require('./outputManager');
 
 const PUBLISH_RETRY_MS = 2000; // Every failed destination is retried independently at a fixed interval.
 const ENCODER_RETRY_MS = 2000;
@@ -60,6 +61,9 @@ class MultiOutputManager extends EventEmitter {
     this.encoderRetries = 0;
     this.encoderTimer = null;
     this.progressBuffer = '';
+    this.directPublisher = null;
+    this.directDestination = null;
+    this.directRestarting = false;
   }
 
   diagnostic(category, details = {}) { this.emit('diagnostic', { category, ...details }); }
@@ -101,11 +105,81 @@ class MultiOutputManager extends EventEmitter {
     return this.config?.runtime?.supported?.[this.encoderIndex];
   }
 
+  // The original single-output path encoded browser WebM directly to RTMPS.
+  // It was replaced by MPEG-TS fan-out for multi-destination streaming in
+  // October 2026. Keep that older publishing path for a single Facebook
+  // destination so we can verify and recover the known working architecture.
+  async startDirectFacebook(config, destination) {
+    const chosen = selectStreamingEncoder(config.runtime, config.output?.encoderPreference);
+    const encoder = config.runtime.supported.find(e => e.id === chosen);
+    const runtime = { ...config.runtime, encoder };
+    this.config = {runtime, output:config.output};
+    this.stopRequested = false;
+    this.state = 'connecting';
+    this.directDestination = {...destination, state:'connecting', error:''};
+    const direct = new StreamOutputManager({
+      spawnProcess:this.spawnProcess,
+      setTimeout:this.setTimeoutImpl,
+      clearTimeout:this.clearTimeoutImpl,
+      reconnectDelaysMs:[2000]
+    });
+    this.directPublisher = direct;
+    direct.on('status', status => {
+      if (this.directPublisher !== direct || this.stopRequested) return;
+      if (this.directRestarting && ['stopping','stopped'].includes(status.state)) return;
+      const target = this.directDestination;
+      if (!target) return;
+      if (status.state === 'awaiting-input') {
+        this.emitStatus('awaiting-input', {message:'Direct Facebook FFmpeg publisher ready.'});
+      } else if (status.state === 'reconnecting') {
+        target.state = 'reconnecting';
+        target.error = sanitize(status.error);
+        // Trigger a fresh MediaRecorder WebM header for FFmpeg on reconnect.
+        this.emitStatus('reconnecting', {retryInMs:status.retryInMs,error:target.error});
+        this.emitStatus('reconnecting',{sourceId:target.id,name:target.name,
+          retryInMs:status.retryInMs,error:target.error});
+      } else if (status.state === 'stopped') {
+        target.state='stopped';
+        this.emitStatus('stopped',{sourceId:target.id,name:target.name});
+        this.emitStatus('stopped');
+      } else if (status.state === 'live') {
+        target.state='live';
+        target.error='';
+        this.state='live';
+        this.emitStatus('live',{sourceId:target.id,name:target.name,
+          frame:status.frame,fps:status.fps,bitrate:status.bitrate});
+      } else if (status.state === 'connecting') {
+        target.state='connecting';
+        this.emitStatus('connecting',{sourceId:target.id,name:target.name});
+      } else if (status.state === 'stopping') {
+        this.emitStatus('stopping');
+      }
+    });
+    this.diagnostic('facebook-direct-mode',{sourceId:destination.id,architecture:'webm-to-ffmpeg-to-rtmps'});
+    try {
+      await direct.start({runtime,output:config.output,outputUrl:destination.outputUrl});
+      return {state:this.state,destinations:[destination.id],mode:'direct'};
+    } catch(error) {
+      this.directPublisher=null;
+      this.directDestination=null;
+      this.state='stopped';
+      throw error;
+    }
+  }
+
   async start(config) {
     if (!config?.runtime?.available || !config.runtime.executablePath) throw new Error('FFmpeg is not available.');
     if (!config.runtime.supported?.length) throw new Error('No H.264 encoder is available.');
     if (!config.destinations?.length) throw new Error('Choose at least one destination.');
     if (this.state === 'stopping') throw new Error('Wait until the previous stream disconnects.');
+    if (this.directPublisher) {
+      if (config.destinations.every(d=>d.id===this.directDestination?.id))
+        return {state:this.state,destinations:[this.directDestination.id],mode:'direct'};
+      throw new Error('Stop the single-destination Facebook stream before adding another destination. Connect all desired platforms together to use multi-output.');
+    }
+    if ((this.state === 'idle' || this.state === 'stopped') &&
+        config.destinations.length === 1 && config.destinations[0].platform === 'facebook')
+      return this.startDirectFacebook(config,config.destinations[0]);
     if (this.state === 'idle' || this.state === 'stopped') {
       this.config = { runtime: config.runtime, output: config.output };
       const encoderId = selectStreamingEncoder(config.runtime, config.output?.encoderPreference);
@@ -219,6 +293,19 @@ class MultiOutputManager extends EventEmitter {
   }
 
   async replaceDestination(id, outputUrl) {
+    if (this.directPublisher) {
+      if (id !== this.directDestination?.id) return {ok:false,reason:'Destination does not match active direct Facebook stream.'};
+      this.directDestination.url=outputUrl;
+      const direct=this.directPublisher;
+      this.directRestarting=true;
+      try {
+        await direct.stop();
+        this.directDestination.state='reconnecting';
+        this.emitStatus('reconnecting',{retryInMs:0,error:'Restarting direct Facebook publisher with updated stream key.'});
+        await direct.start({runtime:this.config.runtime,output:this.config.output,outputUrl});
+        return {ok:true};
+      } finally { this.directRestarting=false; }
+    }
     const target = this.targets.get(id);
     if (!target || this.stopRequested) return {ok:false,reason:'Destination is not currently running.'};
     target.url = outputUrl;
@@ -230,6 +317,11 @@ class MultiOutputManager extends EventEmitter {
   }
 
   async reconnectDestination(id, force = false) {
+    if (this.directPublisher) {
+      if (id !== this.directDestination?.id) return {ok:false,reason:'Unknown destination.'};
+      if (!force && this.directDestination.state === 'live') return {ok:true,skipped:true};
+      return this.replaceDestination(id,this.directDestination.url);
+    }
     const target = this.targets.get(id);
     if (!target || this.stopRequested) return { ok: false, reason: 'Destination is not running in Stream.' };
     if (!force && target.state === 'live' && target.child) {
@@ -324,6 +416,7 @@ class MultiOutputManager extends EventEmitter {
   }
 
   writeChunk(data) {
+    if (this.directPublisher) return this.directPublisher.writeChunk(data);
     if (this.stopRequested || this.state === 'stopping' || this.state === 'reconnecting') return Promise.resolve(false);
     const input = this.encoder?.stdin;
     if (!input?.writable || input.destroyed) return Promise.resolve(false);
@@ -362,6 +455,8 @@ class MultiOutputManager extends EventEmitter {
   // packets emitted by the shared encoder, without disturbing any publisher.
   // The file contains program video/audio, so no capture runs implicitly.
   async captureEncodedSample(directory, durationMs = 12000) {
+    if (this.directPublisher)
+      throw new Error('The direct Facebook publishing path does not expose intermediate MPEG-TS. Use the saved encoder diagnostic from the shared mode for comparison.');
     const child = this.encoder;
     if (!child?.stdout || this.stopRequested || !this.targets.size)
       throw new Error('Start a stream before capturing a local media diagnostic.');
@@ -415,6 +510,16 @@ class MultiOutputManager extends EventEmitter {
   }
 
   async stop(id = null) {
+    if (this.directPublisher) {
+      if (id && id !== this.directDestination?.id) return;
+      const direct=this.directPublisher;
+      await direct.stop();
+      this.directPublisher=null;
+      this.directDestination=null;
+      this.directRestarting=false;
+      this.state='stopped';
+      return;
+    }
     if (id) {
       const target = this.targets.get(id);
       if (!target) return;
@@ -442,6 +547,12 @@ class MultiOutputManager extends EventEmitter {
   }
 
   snapshot() {
+    if (this.directPublisher) {
+      const d=this.directDestination;
+      return {state:this.state,mode:'direct',sources:d?[{
+        id:d.id,name:d.name,state:d.state,error:d.error
+      }]:[]};
+    }
     return { state: this.state, sources: [...this.targets.values()].map(({id,name,state,error}) =>
       ({ id, name, state, error })) };
   }

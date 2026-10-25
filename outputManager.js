@@ -13,6 +13,7 @@ class StreamOutputManager extends EventEmitter {
     this.spawnProcess = options.spawnProcess || spawn;
     this.setTimeoutImpl = options.setTimeout || setTimeout;
     this.clearTimeoutImpl = options.clearTimeout || clearTimeout;
+    this.reconnectDelaysMs = options.reconnectDelaysMs || RECONNECT_DELAYS_MS;
     this.state = 'idle';
     this.child = null;
     this.config = null;
@@ -168,7 +169,7 @@ class StreamOutputManager extends EventEmitter {
       this.encoderIndex += 1;
       this.retryIndex = 0;
     }
-    const delayMs = RECONNECT_DELAYS_MS[Math.min(this.retryIndex, RECONNECT_DELAYS_MS.length - 1)];
+    const delayMs = this.reconnectDelaysMs[Math.min(this.retryIndex, this.reconnectDelaysMs.length - 1)];
     this.retryIndex += 1;
     this.publish('reconnecting', {
       message: 'Connection lost. Reconnecting…',

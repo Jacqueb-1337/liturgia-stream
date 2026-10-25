@@ -1,0 +1,74 @@
+'use strict';
+
+const {EventEmitter}=require('events');
+const {MultiOutputManager}=require('../multiOutputManager');
+const {buildWebmOutputArgs}=require('../ffmpegRuntime');
+
+function fakeProcess() {
+  const child=new EventEmitter();
+  child.pid=0;
+  child.stdin=Object.assign(new EventEmitter(),{
+    writable:true,destroyed:false,writableLength:0,
+    write:jest.fn((_chunk,callback)=>{callback?.();return true}),
+    end:jest.fn(()=>{setImmediate(()=>child.emit('close',0))}),
+    destroy:jest.fn()
+  });
+  child.stdout=new EventEmitter();
+  child.stderr=new EventEmitter();
+  child.kill=jest.fn(()=>{setImmediate(()=>child.emit('close',0));return true});
+  return child;
+}
+const output={width:1920,height:1080,fps:30,videoBitrateKbps:3000,
+  audioBitrateKbps:160,audioSampleRate:48000};
+const runtime={available:true,executablePath:'ffmpeg',
+  supported:[{id:'h264_amf',label:'AMD hardware encoder'}],
+  encoder:{id:'h264_amf',label:'AMD hardware encoder'}};
+const fb={id:'fb',name:'Facebook',platform:'facebook',outputUrl:'rtmps://example.invalid/rtmp/key'};
+const yt={id:'yt',name:'YouTube',platform:'other',outputUrl:'rtmps://example.invalid/youtube/key'};
+
+test('single Facebook destination uses original one-stage WebM to FFmpeg to FLV RTMP path',async()=>{
+  const calls=[];
+  const instances=[];
+  const manager=new MultiOutputManager({spawnProcess:(_binary,args)=>{
+    calls.push(args);const child=fakeProcess();instances.push(child);return child;
+  }});
+  const statuses=[];
+  manager.on('status',status=>statuses.push(status));
+  await manager.start({runtime,output,destinations:[fb]});
+  expect(calls).toHaveLength(1);
+  const args=calls[0];
+  expect(args).toContain('webm');
+  expect(args).toContain('flv');
+  expect(args).not.toContain('mpegts');
+  expect(args.at(-1)).toBe(fb.outputUrl);
+  expect(args).toEqual(buildWebmOutputArgs({...output,encoder:'h264_amf',outputUrl:fb.outputUrl}));
+  instances[0].emit('spawn');
+  expect(statuses.some(s=>s.state==='awaiting-input'&&!s.sourceId)).toBe(true);
+  await manager.writeChunk(Buffer.from([0x1a,0x45,0xdf,0xa3,0,0]));
+  expect(instances[0].stdin.write).toHaveBeenCalled();
+  instances[0].stderr.emit('data','frame=12\nfps=30\nbitrate=2000kbits/s\nprogress=continue\n');
+  expect(manager.snapshot().sources[0].state).toBe('live');
+  expect(statuses.some(s=>s.state==='live'&&s.sourceId==='fb')).toBe(true);
+  await manager.stop('fb');
+  expect(manager.snapshot().sources).toHaveLength(0);
+});
+test('multiple destinations retain shared encoder and independent publisher paths',async()=>{
+  const calls=[];
+  const manager=new MultiOutputManager({spawnProcess:(_binary,args)=>{
+    calls.push(args);return fakeProcess();
+  }});
+  await manager.start({runtime,output,destinations:[fb,yt]});
+  expect(calls).toHaveLength(3);
+  expect(calls[0]).toContain('mpegts');
+  expect(calls[1]).toContain('mpegts');
+  expect(calls[2]).toContain('mpegts');
+  expect(manager.snapshot().sources).toHaveLength(2);
+  await manager.stop();
+});
+test('adding a second destination during direct Facebook requires explicit restart',async()=>{
+  const manager=new MultiOutputManager({spawnProcess:()=>fakeProcess()});
+  await manager.start({runtime,output,destinations:[fb]});
+  await expect(manager.start({runtime,output,destinations:[yt]}))
+    .rejects.toThrow('Stop the single-destination Facebook stream');
+  await manager.stop();
+});

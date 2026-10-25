@@ -248,7 +248,12 @@ app.whenReady().then(() => {
     ]);
     const mapped = destinations.map(({ id, name, server, streamKey }) => {
       targetServerById.set(id, server);
-      return { id, name, outputUrl: buildRtmpUrl(server, streamKey) };
+      // Restore the earlier direct FFmpeg architecture when Facebook is
+      // the sole destination. Multiple simultaneous outputs still use the
+      // shared encoder and independent remux publishers.
+      const host = (() => { try { return new URL(server).hostname.toLowerCase(); } catch (_) { return ''; } })();
+      return {id,name,outputUrl:buildRtmpUrl(server,streamKey),
+        platform: host === 'facebook.com' || host.endsWith('.facebook.com') ? 'facebook' : 'other'};
     });
     const starting = outputManager.start({ runtime, output: config.output, destinations: mapped });
     return starting;
