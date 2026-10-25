@@ -26,6 +26,8 @@ class StreamOutputManager extends EventEmitter {
     this.progressBuffer = '';
     // Every new FFmpeg process must receive a fresh WebM EBML header.
     this.waitingForHeader = true;
+    this.pendingHeaderChunks = [];
+    this.pendingHeaderBytes = 0;
   }
 
   publish(state, detail = {}) {
@@ -76,6 +78,8 @@ class StreamOutputManager extends EventEmitter {
     this.lastError = '';
     this.progressBuffer = '';
     this.waitingForHeader = true;
+    this.pendingHeaderChunks = [];
+    this.pendingHeaderBytes = 0;
     let handled = false;
 
     const finish = (error) => {
@@ -139,15 +143,37 @@ class StreamOutputManager extends EventEmitter {
       return Promise.reject(new Error('The stream encoder is reconnecting.'));
     }
     const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data);
+    let payload = buffer;
     if (this.waitingForHeader) {
-      // A reconnect can happen while MediaRecorder still emits chunks from
-      // the previous recording. Such midstream chunks have no EBML header and
-      // would immediately crash the replacement FFmpeg input decoder.
-      if (buffer.length < 4 || buffer.readUInt32BE(0) !== 0x1a45dfa3) return Promise.resolve(false);
+      // Chromium can split EBML's first four magic bytes (1A 45 DF A3)
+      // across successive MediaRecorder blobs. The multistream encoder
+      // buffered those fragments, but the restored direct publisher did not.
+      this.pendingHeaderChunks.push(buffer);
+      this.pendingHeaderBytes += buffer.length;
+      if (this.pendingHeaderBytes < 4) {
+        this.emit('diagnostic', {
+          category:'direct-webm-header-fragment',bytes:this.pendingHeaderBytes
+        });
+        return Promise.resolve(true); // Buffered, not dropped.
+      }
+      payload = Buffer.concat(this.pendingHeaderChunks, this.pendingHeaderBytes);
+      this.pendingHeaderChunks = [];
+      this.pendingHeaderBytes = 0;
+      // Reconnected FFmpeg must never receive a midstream WebM fragment
+      // instead of a fresh EBML header.
+      if (payload.readUInt32BE(0) !== 0x1a45dfa3) {
+        this.emit('diagnostic', {
+          category:'direct-webm-header-rejected',first4:payload.subarray(0,4).toString('hex')
+        });
+        return Promise.resolve(false);
+      }
       this.waitingForHeader = false;
+      this.emit('diagnostic', {
+        category:'direct-webm-header-accepted',bytes:payload.length
+      });
     }
     return new Promise((resolve, reject) => {
-      child.stdin.write(buffer, (error) => {
+      child.stdin.write(payload, (error) => {
         if (error?.code === 'EPIPE' || error?.code === 'ERR_STREAM_DESTROYED') return resolve(false);
         if (error) return reject(error);
         resolve(true);

@@ -52,6 +52,44 @@ describe('Liturgia Stream output manager', () => {
     expect(states.at(-1)).toBe('stopped');
   });
 
+  test('buffers fragmented WebM EBML header before forwarding input to direct FFmpeg', async () => {
+    const child = makeChild();
+    const manager = new StreamOutputManager({spawnProcess:()=>child});
+    const diagnostics=[];
+    manager.on('diagnostic',event=>diagnostics.push(event));
+    await manager.start(createConfig());
+    child.emit('spawn');
+
+    // Chromium may emit the first EBML magic byte in its own Blob.
+    expect(await manager.writeChunk(Buffer.from('1a','hex'))).toBe(true);
+    expect(await manager.writeChunk(Buffer.from('45df','hex'))).toBe(true);
+    expect(child.stdin.write).not.toHaveBeenCalled();
+    const remainder=Buffer.from('a301020304','hex');
+    expect(await manager.writeChunk(remainder)).toBe(true);
+    expect(child.stdin.write).toHaveBeenCalledTimes(1);
+    expect(child.stdin.write.mock.calls[0][0])
+      .toEqual(Buffer.from('1a45dfa301020304','hex'));
+    expect(diagnostics.some(e=>e.category==='direct-webm-header-fragment')).toBe(true);
+    expect(diagnostics.some(e=>e.category==='direct-webm-header-accepted')).toBe(true);
+    const frame=Buffer.from('next-frame');
+    expect(await manager.writeChunk(frame)).toBe(true);
+    expect(child.stdin.write).toHaveBeenNthCalledWith(2,frame,expect.any(Function));
+    await manager.stop();
+  });
+
+  test('rejects stale midstream input and accepts new fragmented EBML header', async () => {
+    const child=makeChild();
+    const manager=new StreamOutputManager({spawnProcess:()=>child});
+    await manager.start(createConfig());
+    child.emit('spawn');
+    expect(await manager.writeChunk(Buffer.from('stale'))).toBe(false);
+    expect(child.stdin.write).not.toHaveBeenCalled();
+    expect(await manager.writeChunk(Buffer.from('1a45','hex'))).toBe(true);
+    expect(await manager.writeChunk(Buffer.from('dfa302','hex'))).toBe(true);
+    expect(child.stdin.write.mock.calls[0][0]).toEqual(Buffer.from('1a45dfa302','hex'));
+    await manager.stop();
+  });
+
   test('retries after connection loss using the requested first delay', async () => {
     const firstChild = makeChild();
     const secondChild = makeChild();

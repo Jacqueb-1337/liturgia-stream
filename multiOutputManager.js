@@ -124,6 +124,9 @@ class MultiOutputManager extends EventEmitter {
       reconnectDelaysMs:[2000]
     });
     this.directPublisher = direct;
+    direct.on('diagnostic', event => {
+      if (this.directPublisher === direct) this.diagnostic(event.category, {...event,sourceId:destination.id});
+    });
     direct.on('status', status => {
       if (this.directPublisher !== direct || this.stopRequested) return;
       if (this.directRestarting && ['stopping','stopped'].includes(status.state)) return;
