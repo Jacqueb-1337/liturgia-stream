@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('liturgiaStream', {
     return () => ipcRenderer.removeListener('stream:facebook:ingestion-state', listener);
   },
   sendOutputChunk: (data) => ipcRenderer.invoke('stream:output:chunk', data),
+  captureMediaDiagnostic: () => ipcRenderer.invoke('stream:diagnostic:sample'),
   logDiagnostic: (category, details) => ipcRenderer.invoke('stream:diagnostic', category, details),
   onDiagnostic: (callback) => {
     const listener = (_event, entry) => callback(entry);

@@ -1542,6 +1542,25 @@ let outputStartedAt = 0;
 let outputClockTimer = null;
 let currentOutputConfig = { width: 1920, height: 1080, fps: 30, videoBitrateKbps: 6000, audioBitrateKbps: 160, audioSampleRate: 48000 };
 const goLiveButton = document.getElementById('go-live');
+const diagnosticSampleButton = document.getElementById('capture-media-diagnostic');
+const diagnosticSampleStatus = document.getElementById('media-diagnostic-status');
+diagnosticSampleButton.addEventListener('click', async () => {
+  diagnosticSampleButton.disabled = true;
+  diagnosticSampleStatus.textContent = 'Recording 12 seconds of the encoded stream locally…';
+  try {
+    const result = await window.liturgiaStream.captureMediaDiagnostic();
+    const timing = result.videoTiming;
+    const summary = 'Local sample: ' + result.path + ' (' + (result.bytes / (1024 * 1024)).toFixed(1) +
+      ' MB). Decode: ' + (result.videoDecodes ? 'passed' : 'failed') +
+      (timing ? ', keyframes: ' + timing.keyframes +
+        ', longest gap: ' + (timing.maximumKeyframeGapSeconds ?? 'unknown') +
+        's, timestamp regressions: ' + timing.timestampRegressions : '') + '.';
+    diagnosticSampleStatus.textContent = summary + ' Full report: ' + result.reportPath +
+      (result.warnings?.length ? ' Warnings: ' + result.warnings.join(' ').slice(0,300) : '');
+  } catch (error) {
+    diagnosticSampleStatus.textContent = 'Diagnostic failed: ' + error.message;
+  } finally { diagnosticSampleButton.disabled = false; }
+});
 const streamStatusLabel = document.getElementById('stream-status-label');
 const streamStatusDetail = document.getElementById('stream-status-detail');
 const largeStatusDot = document.querySelector('.large-dot');

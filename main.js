@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, session, safeStorage, dialog } = require('e
 const { createSettingsStore } = require('./settingsStore');
 const { executableCandidates, probeFirstAvailable, buildRtmpUrl } = require('./ffmpegRuntime');
 const { MultiOutputManager } = require('./multiOutputManager');
+const { analyzeEncodedSample } = require('./mediaSampleAnalyzer');
 const { openFacebookProducer, closeFacebookProducer, updateFacebookProducer, getActiveSourceId, isActiveProducerSender, readProducerPageKey, hasValidProducerSession } = require('./facebookProducerController');
 const { createUpdateService } = require('./updateService');
 const { autoUpdater } = require('electron-updater');
@@ -253,6 +254,14 @@ app.whenReady().then(() => {
     return starting;
   });
   ipcMain.handle('stream:output:chunk', (_event, data) => outputManager.writeChunk(data));
+  ipcMain.handle('stream:diagnostic:sample', async () => {
+    // User explicitly requests this local recording; it is never uploaded.
+    const directory=path.join(app.getPath('userData'),'media-diagnostics');
+    const sample=await outputManager.captureEncodedSample(directory,12000);
+    const runtime=await getEncoderInfo();
+    const analysis=await analyzeEncodedSample(sample.path,runtime.executablePath);
+    return {...sample,...analysis};
+  });
   ipcMain.handle('stream:output:stop', async (_event, id = null) => {
     // Disconnecting RTMP never destroys the separately retained Producer page.
     await outputManager.stop(id);

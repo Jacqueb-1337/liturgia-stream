@@ -5,6 +5,8 @@
 // another platform to re-encode or lose its live program feed.
 const { EventEmitter } = require('events');
 const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
 const { buildWebmOutputArgs, selectStreamingEncoder } = require('./ffmpegRuntime');
 
 const PUBLISH_RETRY_MS = 2000; // Every failed destination is retried independently at a fixed interval.
@@ -353,6 +355,52 @@ class MultiOutputManager extends EventEmitter {
         if (err?.code === 'EPIPE' || err?.code === 'ERR_STREAM_DESTROYED') return resolve(false);
         return err ? reject(err) : resolve(true);
       });
+    });
+  }
+
+  // User-triggered, local-only diagnostic. Record the *actual* MPEG-TS
+  // packets emitted by the shared encoder, without disturbing any publisher.
+  // The file contains program video/audio, so no capture runs implicitly.
+  async captureEncodedSample(directory, durationMs = 12000) {
+    const child = this.encoder;
+    if (!child?.stdout || this.stopRequested || !this.targets.size)
+      throw new Error('Start a stream before capturing a local media diagnostic.');
+    if (this.sampleInProgress) throw new Error('A media diagnostic is already running.');
+    const safeDuration = Math.max(100, Math.min(15000, Math.floor(durationMs)));
+    fs.mkdirSync(directory, { recursive:true, mode:0o700 });
+    const filename = 'liturgia-encoded-' + new Date().toISOString().replace(/[:.]/g,'-') + '.ts';
+    const file = path.join(directory, filename);
+    const output = fs.createWriteStream(file, { flags:'wx', mode:0o600 });
+    this.sampleInProgress = true;
+    return new Promise((resolve,reject) => {
+      let bytes = 0, timer = null, settled = false;
+      const maxBytes = 24 * 1024 * 1024;
+      function cleanup() {
+        child.stdout.removeListener('data', onData);
+        child.removeListener('close', onClosed);
+        if (timer) clearTimeout(timer);
+      }
+      const finish = error => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        output.end(() => {
+          this.sampleInProgress = false;
+          if (error || !bytes) reject(error || new Error('No encoded media was captured.'));
+          else resolve({ path:file, bytes, durationMs:safeDuration, format:'mpegts' });
+        });
+      };
+      const onData = chunk => {
+        if (bytes + chunk.length > maxBytes) return finish(new Error('Diagnostic exceeded the 24 MB safety limit.'));
+        bytes += chunk.length;
+        // Do not pause stdout or the live publishers if the disk is slow.
+        if (!output.write(chunk)) finish(new Error('Local disk could not keep up with diagnostic capture.'));
+      };
+      const onClosed = () => finish(new Error('The shared encoder ended during the diagnostic.'));
+      output.on('error',finish);
+      child.stdout.on('data',onData);
+      child.once('close',onClosed);
+      timer = setTimeout(() => finish(null),safeDuration);
     });
   }
 
