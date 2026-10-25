@@ -116,16 +116,22 @@ class StreamOutputManager extends EventEmitter {
 
   handleProgress(chunk) {
     this.progressBuffer += String(chunk);
-    const lines = this.progressBuffer.split(/\r?\n/);
-    this.progressBuffer = lines.pop() || '';
+    // FFmpeg writes -stats updates with CR, but -progress pipe:2 uses LF.
+    // Both use stderr, so records can be fragmented or interleaved.
+    const lines = this.progressBuffer.split(/[\r\n]+/);
+    this.progressBuffer = (lines.pop() || '').slice(-2048);
     const update = {};
     for (const line of lines) {
+      const frame = /^frame\s*=\s*(\d+)(?:\s|$)/.exec(line.trim());
+      if (frame) {
+        update.frame = Number(frame[1]);
+        continue;
+      }
       const separator = line.indexOf('=');
       if (separator < 0) continue;
-      const key = line.slice(0, separator);
-      const value = line.slice(separator + 1);
-      if (key === 'frame') update.frame = Number(value) || 0;
-      else if (key === 'fps') update.fps = Number(value) || 0;
+      const key = line.slice(0, separator).trim();
+      const value = line.slice(separator + 1).trim();
+      if (key === 'fps') update.fps = Number(value) || 0;
       else if (key === 'bitrate') update.bitrate = value;
       else if (key === 'drop_frames') update.droppedFrames = Number(value) || 0;
       else if (key === 'progress' && value !== 'continue') update.progress = value;

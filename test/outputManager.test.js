@@ -90,6 +90,27 @@ describe('Liturgia Stream output manager', () => {
     await manager.stop();
   });
 
+  test('recognizes CR-only FFmpeg stats and fragmented mixed progress as live', async () => {
+    const child = makeChild();
+    const manager = new StreamOutputManager({ spawnProcess: () => child });
+    const states = [];
+    manager.on('status', status => states.push(status));
+    await manager.start(createConfig());
+    child.emit('spawn');
+
+    child.stderr.emit('data', Buffer.from('frame=    0 fps=0.0 q=0.0 size=0kB\r'));
+    expect(manager.state).toBe('awaiting-input');
+    child.stderr.emit('data', Buffer.from('frame=   18 fps=30.0 q=23.0 size=123kB\r'));
+    expect(manager.state).toBe('live');
+    expect(states.at(-1)).toMatchObject({state:'live',frame:18});
+
+    // FFmpeg can split an individual record across stderr data events.
+    child.stderr.emit('data', Buffer.from('frame='));
+    child.stderr.emit('data', Buffer.from('   25 fps=30.0 q=22.0\rframe=26\nfps=29.9\nprogress=continue\n'));
+    expect(states.at(-1)).toMatchObject({state:'live',frame:26,fps:29.9});
+    await manager.stop();
+  });
+
   test('zero-frame FFmpeg progress does not reissue awaiting-input repeatedly', async () => {
     const child = makeChild();
     const manager = new StreamOutputManager({spawnProcess:()=>child});
