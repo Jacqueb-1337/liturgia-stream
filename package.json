@@ -47,6 +47,8 @@
       "**/*",
       "!node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}",
       "!**/test",
+      "!dist/**",
+      "!dist-*/**",
       "!**/*.map"
     ],
     "icon": "build/icon",

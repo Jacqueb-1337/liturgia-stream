@@ -5,6 +5,7 @@
 function installProducerGuide() {
   if (window.__liturgiaGuide) return;
   let selectedSoftware = false;
+  let setupClickAttempted = false;
   let pendingKey = false;
   let keyNoticeUntil = 0;
   const styles = document.createElement('style');
@@ -92,13 +93,21 @@ function installProducerGuide() {
     if (!document.body) return;
     const pageText=document.body.innerText || '';
     const selected=/streaming software setup|connect streaming software to go live/i.test(pageText);
+    const setup=button(/^set up live video$/i);
     const software=button(/^streaming software$/i);
+    // Facebook may start on its Live home screen. Enter setup once, then
+    // select Streaming software when Meta has rendered that choice.
+    // Neither action publishes the broadcast.
     if (selected) selectedSoftware=true;
-    else if (software && !selectedSoftware) {
+    if (setup && !selected && !setupClickAttempted) {
+      setupClickAttempted=true;
+      setup.click();
+    } else if (software && !selected && !selectedSoftware) {
       selectedSoftware=true;
       software.click();
     }
     if (!selected && !software) selectedSoftware=false;
+    if (!setup && (selected || software)) setupClickAttempted=false;
     decorate(copyControl());
     const persistence=persistentKeyStatus();
     if (persistence==='off') notice('Persistent stream key is OFF. Enable it in Advanced settings to keep the same key.');

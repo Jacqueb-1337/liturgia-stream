@@ -23,6 +23,17 @@ const one={id:'facebook',name:'Facebook',outputUrl:'rtmps://example.invalid/rtmp
 const two={id:'youtube',name:'YouTube',outputUrl:'rtmps://example.invalid/live/key2'};
 
 describe('shared local encoder with independent RTMP publishers',()=>{
+  test('RTMP publishers ingest MPEG-TS at real-time speed, never in an unbounded buffered burst',()=>{
+    const args=buildPublisherArgs('rtmps://example.invalid/rtmp/test');
+    const readrateIndex=args.indexOf('-readrate');
+    const inputIndex=args.indexOf('-i');
+    expect(readrateIndex).toBeGreaterThan(0);
+    expect(readrateIndex).toBeLessThan(inputIndex);
+    expect(args[readrateIndex+1]).toBe('1');
+    expect(args.slice(inputIndex+1)).toContain('-c');
+    expect(args.slice(inputIndex+1)).toContain('copy');
+  });
+
   test('uses selected AMD Radeon GPU instead of automatic NVIDIA NVENC',async()=>{
     const spawned=[];
     const manager=new MultiOutputManager({spawnProcess:jest.fn((_path,args)=>{spawned.push({args,child:fakeProcess()});return spawned.at(-1).child})});

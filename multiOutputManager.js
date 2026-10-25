@@ -29,7 +29,12 @@ function buildPublisherArgs(url) {
   return [
     '-hide_banner', '-loglevel', 'verbose', '-nostdin',
     '-fflags', '+genpts+discardcorrupt', '-probesize', '1500000',
-    '-analyzeduration', '5000000', '-f', 'mpegts', '-i', 'pipe:0',
+    '-analyzeduration', '5000000',
+    // A restarted publisher receives buffered MPEG-TS immediately. Without
+    // real-time pacing FFmpeg drains that backlog at >4x speed, producing
+    // artificial FPS/audio-bitrate spikes at the ingest server. Limit each
+    // destination to its media clock without altering the shared encoder.
+    '-readrate', '1', '-f', 'mpegts', '-i', 'pipe:0',
     '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy',
     '-progress', 'pipe:2', '-stats_period', '1',
     '-rw_timeout', '15000000', '-flvflags', 'no_duration_filesize',

@@ -3,47 +3,36 @@
 // Facebook Producer is a normal browser window. Closing it hides the same
 // WebContents rather than destroying the signed-in page or interrupting RTMP.
 const { BrowserWindow, app, shell, clipboard } = require('electron');
-const fs = require('fs');
 const path = require('path');
 const { inspectProducerReception } = require('./facebookProducerIngest');
 const { installProducerGuide } = require('./facebookProducerGuide');
-const { isProducerUrl, hasProducerSessionId } = require('./facebookProducerSessionUrl');
-const HOME = 'https://www.facebook.com/live/producer/v2/';
-const PRODUCER_TTL_MS = 4 * 60 * 60 * 1000;
+const { isProducerUrl } = require('./facebookProducerSessionUrl');
+const { PRODUCER_HOME: HOME, isAllowedProducerNavigation, isUnavailableProducerPage } = require('./facebookProducerNavigation');
 let popup = null;
 let activeSourceId = null;
-let lastProducerUrl = HOME;
 let allowWindowDestruction = false;
 let inspectTimer = null;
 let receptionState = 'unknown';
 let onReceptionState = null;
-const savedPath = () => path.join(app.getPath('userData'), 'facebook-producer-url.json');
-
-function readUrls() {
-  try {
-    const value = JSON.parse(fs.readFileSync(savedPath(), 'utf8'));
-    return value?.bySource && typeof value.bySource === 'object' ? value.bySource : {};
-  } catch (_) { return {}; }
+const recoveringProducerWindows = new WeakSet();
+function restoreProducerHome(win) {
+  if (!win || win.isDestroyed() || popup !== win || recoveringProducerWindows.has(win)) return;
+  // If the home page itself is unavailable, do not create a reload loop.
+  if (win.webContents.getURL() === HOME) return;
+  recoveringProducerWindows.add(win);
+  emitReception('unknown');
+  void Promise.resolve().then(() => {
+    if (!win.isDestroyed()) return win.loadURL(HOME);
+  }).catch(error => {
+    console.warn('[Liturgia Producer] Failed to return to Producer:', error.message);
+  }).finally(() => recoveringProducerWindows.delete(win));
 }
+// Only keep the currently loaded page for the life of this Electron window.
+// Old broadcast URLs can expire or be deleted, so never persist/reload them
+// across application launches. The isolated Facebook partition retains login.
 function hasValidProducerSession(sourceId) {
-  if (!sourceId) return false;
-  const entry = readUrls()[sourceId];
-  return !!entry && hasProducerSessionId(entry.url) && Number.isFinite(entry.savedAt) &&
-    Date.now() >= entry.savedAt && Date.now() - entry.savedAt < PRODUCER_TTL_MS;
-}
-function recordUrl(url) {
-  if (!hasProducerSessionId(url)) return;
-  lastProducerUrl = url;
-  if (!activeSourceId) return;
-  try {
-    const existing = readUrls();
-    if (existing[activeSourceId]?.url !== url)
-      fs.writeFileSync(savedPath(), JSON.stringify({bySource:{
-        ...existing, [activeSourceId]:{url,savedAt:Date.now()}
-      }}), {mode:0o600});
-  } catch (error) {
-    console.warn('[Liturgia Producer] Could not save Producer URL:', error.code || error.message);
-  }
+  return !!sourceId && sourceId === activeSourceId && popup &&
+    !popup.isDestroyed() && isProducerUrl(popup.webContents.getURL());
 }
 function emitReception(state) {
   if (!['unknown','awaiting','receiving','broadcasting','broadcasting-preview-error','preview-error'].includes(state) ||
@@ -55,9 +44,18 @@ function emitReception(state) {
 function inspectProducer() {
   const win = popup;
   if (!win || win.isDestroyed() || !isProducerUrl(win.webContents.getURL())) return;
-  void win.webContents.executeJavaScript('('+inspectProducerReception.toString()+')()', true)
-    .then(state => { if (popup === win && !win.isDestroyed()) emitReception(state); })
-    .catch(() => emitReception('unknown'));
+  const script='(() => ({state:('+inspectProducerReception.toString()+')(), unavailable:('+
+    isUnavailableProducerPage.toString()+')(document.body?.innerText || "")}))()';
+  void win.webContents.executeJavaScript(script, true)
+    .then(result => {
+      if (popup !== win || win.isDestroyed()) return;
+      if (result?.unavailable) {
+        restoreProducerHome(win);
+        return;
+      }
+      emitReception(result?.state || 'unknown');
+    })
+    .catch(() => { if (popup === win && !win.isDestroyed()) emitReception('unknown'); });
 }
 function stopInspection() {
   if (inspectTimer !== null) clearInterval(inspectTimer);
@@ -135,16 +133,15 @@ function openFacebookProducer(mainWindow, options = {}) {
   activeSourceId = requestedSourceId;
   if (typeof options.onIngestionState === 'function') onReceptionState = options.onIngestionState;
   if (popup && !popup.isDestroyed()) {
+    if (!isAllowedProducerNavigation(popup.webContents.getURL())) restoreProducerHome(popup);
     popup.show();
     popup.focus();
     inspectProducer();
     return popup;
   }
   receptionState = 'unknown';
-  lastProducerUrl = hasValidProducerSession(activeSourceId) ? readUrls()[activeSourceId].url : HOME;
   const win = new BrowserWindow({
     show:true, width:1100, height:850, minWidth:780, minHeight:580,
-    parent:mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
     title:'Facebook Live Producer', backgroundColor:'#111b25', autoHideMenuBar:true,
     webPreferences:{
       partition:'persist:liturgia-facebook', contextIsolation:true, sandbox:true,
@@ -160,27 +157,43 @@ function openFacebookProducer(mainWindow, options = {}) {
     try { await win.webContents.executeJavaScript('('+installProducerGuide.toString()+')()',true); }
     catch (_) { /* Facebook can navigate before the document is ready. */ }
   };
-  win.webContents.on('did-finish-load', () => {
-    recordUrl(win.webContents.getURL());
-    void enhance();
-    inspectProducer();
-  });
-  win.webContents.on('did-navigate-in-page', (_event,url) => {
-    recordUrl(url); void enhance(); inspectProducer();
-  });
-  win.webContents.on('did-navigate', (_event,url) => recordUrl(url));
-  win.webContents.on('will-navigate', (event,url) => {
+  function handleLoadedPage(url) {
+    if (!isAllowedProducerNavigation(url)) {
+      restoreProducerHome(win);
+      return;
+    }
+    if (isProducerUrl(url)) {
+      void enhance();
+      inspectProducer();
+    }
+  }
+  win.webContents.on('did-finish-load', () => handleLoadedPage(win.webContents.getURL()));
+  // Facebook often changes routes via history.pushState, not normal navigation.
+  win.webContents.on('did-navigate-in-page', (_event,url) => handleLoadedPage(url));
+  win.webContents.on('did-navigate', (_event,url) => handleLoadedPage(url));
+  function guardNavigation(event,url) {
+    if (isAllowedProducerNavigation(url)) return;
+    event.preventDefault();
+    // Keep this window reserved for Producer. An external destination can
+    // open in the normal browser without replacing this retained session.
     try {
-      const u = new URL(url);
-      if (u.protocol !== 'https:' || !/(^|\.)facebook\.com$/i.test(u.hostname)) {
-        event.preventDefault();
-        if (u.protocol === 'https:') void shell.openExternal(url);
-      }
-    } catch (_) { event.preventDefault(); }
-  });
+      const u=new URL(url);
+      if (u.protocol==='https:' && !/(^|\.)facebook\.com$/i.test(u.hostname))
+        void shell.openExternal(url);
+    } catch (_) {}
+    restoreProducerHome(win);
+  }
+  win.webContents.on('will-navigate', guardNavigation);
+  win.webContents.on('will-redirect', guardNavigation);
   win.webContents.setWindowOpenHandler(({url}) => {
     if (isProducerUrl(url)) void win.loadURL(url);
-    else if (/^https:\/\//i.test(url)) void shell.openExternal(url);
+    else {
+      try {
+        const external = new URL(url);
+        if (external.protocol === 'https:' && !/(^|\.)facebook\.com$/i.test(external.hostname))
+          void shell.openExternal(url);
+      } catch (_) {}
+    }
     return {action:'deny'};
   });
   win.on('close', event => {
@@ -200,8 +213,8 @@ function openFacebookProducer(mainWindow, options = {}) {
         onReceptionState(previous, 'unknown');
     }
   });
-  void win.loadURL(lastProducerUrl).catch(() => {
-    if (!win.isDestroyed() && lastProducerUrl !== HOME) void win.loadURL(HOME);
+  void win.loadURL(HOME).catch(error => {
+    console.warn('[Liturgia Producer] Could not open Producer home:', error.message);
   });
   return win;
 }

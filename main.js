@@ -301,8 +301,16 @@ app.whenReady().then(() => {
     openFacebookProducer(mainWindow, {
       sourceId,
       onIngestionState: (id,state) => {
-        if (mainWindow && !mainWindow.isDestroyed())
-          mainWindow.webContents.send('stream:facebook:ingestion-state', {sourceId:id,state});
+        // Producer can close after the parent window's webContents has already
+        // been destroyed. BrowserWindow.isDestroyed() alone is insufficient.
+        try {
+          const contents=mainWindow?.webContents;
+          if (mainWindow && !mainWindow.isDestroyed() && contents && !contents.isDestroyed())
+            contents.send('stream:facebook:ingestion-state', {sourceId:id,state});
+        } catch (error) {
+          // The renderer may be torn down between the check and send.
+          if (!/destroyed/i.test(String(error.message))) throw error;
+        }
       }
     });
     return true;

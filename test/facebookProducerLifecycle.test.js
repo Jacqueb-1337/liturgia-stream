@@ -92,23 +92,64 @@ test('manually closing an active Producer session hides it without stopping outp
   expect(win.isDestroyed()).toBe(false);
 });
 
-test('persists source-specific session URLs and restores the established ID',()=>{
-  const first=controller.openFacebookProducer(null,{sourceId:'facebook-A'});
-  const savedA='https://www.facebook.com/live/producer/v2/?page_id=123456789';
-  first.webContents.emit('did-navigate-in-page',null,savedA);
+test('new session ignores a stale saved URL belonging to a deleted broadcast',()=>{
   const savedPath=path.join(tempDirectory,'facebook-producer-url.json');
-  expect(JSON.parse(fs.readFileSync(savedPath,'utf8')).bySource['facebook-A'].url).toBe(savedA);
-  controller.closeFacebookProducer('facebook-A');
-  const other=controller.openFacebookProducer(null,{sourceId:'facebook-B'});
-  expect(other.loaded[0]).toBe('https://www.facebook.com/live/producer/v2/');
-  const savedB='https://www.facebook.com/live/producer/v2/987654321';
-  other.webContents.emit('did-navigate-in-page',null,savedB);
-  controller.closeFacebookProducer('facebook-B');
-  const restored=controller.openFacebookProducer(null,{sourceId:'facebook-A'});
-  expect(restored.loaded[0]).toBe(savedA);
-  expect(JSON.parse(fs.readFileSync(savedPath,'utf8')).bySource['facebook-B'].url).toBe(savedB);
+  fs.writeFileSync(savedPath, JSON.stringify({bySource:{
+    facebook:{url:'https://www.facebook.com/live/producer/v2/123456789',savedAt:Date.now()}
+  }}));
+  const win=controller.openFacebookProducer(null,{sourceId:'facebook'});
+  expect(win.loaded[0]).toBe('https://www.facebook.com/live/producer/v2/');
+  expect(controller.hasValidProducerSession('facebook')).toBe(true);
+  controller.closeFacebookProducer('facebook');
+  const again=controller.openFacebookProducer(null,{sourceId:'facebook'});
+  expect(again.loaded[0]).toBe('https://www.facebook.com/live/producer/v2/');
 });
 
+test('normal Facebook navigation is blocked and returns to Producer',async()=>{
+  const win=controller.openFacebookProducer(null,{sourceId:'facebook'});
+  const event={preventDefault:jest.fn()};
+  win.webContents.emit('will-navigate',event,'https://www.facebook.com/');
+  expect(event.preventDefault).toHaveBeenCalledTimes(1);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(win.loaded.at(-1)).toBe('https://www.facebook.com/live/producer/v2/');
+});
+
+test('Facebook SPA navigation away from Producer is recovered',async()=>{
+  const win=controller.openFacebookProducer(null,{sourceId:'facebook'});
+  win.url='https://www.facebook.com/watch/';
+  win.webContents.emit('did-navigate-in-page',null,win.url);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(win.loaded.at(-1)).toBe('https://www.facebook.com/live/producer/v2/');
+});
+
+test('Meta account login remains permitted for authentication',()=>{
+  const win=controller.openFacebookProducer(null,{sourceId:'facebook'});
+  const event={preventDefault:jest.fn()};
+  win.webContents.emit('will-navigate',event,'https://www.facebook.com/login/');
+  expect(event.preventDefault).not.toHaveBeenCalled();
+});
+
+test('deleted broadcast content recovers from the Producer URL to a fresh setup page',async()=>{
+  const win=controller.openFacebookProducer(null,{sourceId:'facebook'});
+  win.url='https://www.facebook.com/live/producer/v2/123456789';
+  // Simulate a Facebook DOM page that reports the deleted broadcast.
+  win.webContents.executeJavaScript=jest.fn(async code =>
+    code.includes('unavailable') ? {state:'unknown',unavailable:true} : undefined);
+  win.webContents.emit('did-finish-load');
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(win.loaded.at(-1)).toBe('https://www.facebook.com/live/producer/v2/');
+});
+
+test('closing a Producer window does not depend on its parent window',()=>{
+  const win=controller.openFacebookProducer({isDestroyed:()=>false},{sourceId:'facebook'});
+  expect(win.options.parent).toBeUndefined();
+  win.close();
+  expect(win.isDestroyed()).toBe(false);
+});
 test('quitting Electron allows Producer to close rather than remaining hidden',()=>{
   const win=controller.openFacebookProducer(null,{sourceId:'facebook'});
   controller.updateFacebookProducer({sourceId:'facebook',state:'connecting'});
