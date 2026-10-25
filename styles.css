@@ -69,7 +69,8 @@ h2 { margin: 0 0 8px; font-size: 17px; font-weight: 600; }
 .action-confirm { width: min(380px, calc(100vw - 40px)); padding: 22px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--surface-raised); box-shadow: 0 15px 45px #0009; }
 .action-confirm::backdrop { background: #0009; }
 .action-confirm p { margin: 0 0 22px; line-height: 1.5; }
-.action-confirm-buttons { display: flex; justify-content: flex-end; gap: 10px; }
+.action-confirm-buttons { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.action-confirm-buttons [hidden] { display: none !important; }
 .wide { width: 100%; margin-top: 19px; padding: 12px; }
 .live-layout { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 18px; align-items: start; }
 .card, .preview-card, .device-card, .empty-card { background: var(--surface); border: 1px solid var(--border); border-radius: 9px; }

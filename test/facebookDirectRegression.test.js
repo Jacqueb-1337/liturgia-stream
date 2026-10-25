@@ -94,15 +94,51 @@ test('multiple destinations retain shared encoder and independent publisher path
   await manager.start({runtime,output,destinations:[fb,yt]});
   expect(calls).toHaveLength(3);
   expect(calls[0]).toContain('mpegts');
+  expect(calls[0][calls[0].indexOf('-c:v') + 1]).toBe('libx264');
+  expect(calls[0]).not.toContain('h264_amf');
   expect(calls[1]).toContain('mpegts');
   expect(calls[2]).toContain('mpegts');
   expect(manager.snapshot().sources).toHaveLength(2);
   await manager.stop();
 });
-test('adding a second destination during direct Facebook requires explicit restart',async()=>{
-  const manager=new MultiOutputManager({spawnProcess:()=>fakeProcess()});
+test('adding YouTube during direct Facebook converts to shared x264 and preserves both destinations',async()=>{
+  const calls=[];
+  const manager=new MultiOutputManager({spawnProcess:(_exe,args)=>{const child=fakeProcess();calls.push({args,child});return child;}});
   await manager.start({runtime,output,destinations:[fb]});
-  await expect(manager.start({runtime,output,destinations:[yt]}))
-    .rejects.toThrow('Stop the single-destination Facebook stream');
+  expect(calls[0].args).toContain('libx264');
+  await manager.start({runtime,output,destinations:[yt]});
+  expect(calls).toHaveLength(4);
+  expect(calls[0].child.stdin.end).toHaveBeenCalledTimes(1);
+  expect(calls[1].args).toContain('mpegts');
+  expect(calls[1].args).toContain('libx264');
+  expect(manager.snapshot()).toMatchObject({mode:'shared',encoder:'libx264'});
+  expect(manager.snapshot().sources.map(x=>x.id)).toEqual(['fb','yt']);
   await manager.stop();
+});
+
+test('software x264 is used when Facebook joins YouTube GPU stream, preserving independent publishers',async()=>{
+  const calls=[];
+  const manager=new MultiOutputManager({spawnProcess:(_exe,args)=>{const child=fakeProcess();calls.push({args,child});return child;}});
+  await manager.start({runtime,output:{...output,encoderPreference:'h264_amf'},destinations:[yt]});
+  expect(calls[0].args).toContain('h264_amf');
+  await manager.start({runtime,output:{...output,encoderPreference:'h264_amf'},destinations:[fb]});
+  expect(calls).toHaveLength(5);
+  expect(calls[0].child.kill).toHaveBeenCalledTimes(1);
+  expect(calls[1].child.kill).toHaveBeenCalledTimes(1);
+  expect(calls[2].args).toContain('libx264');
+  expect(calls[2].args).not.toContain('h264_amf');
+  expect(calls[3].args).toContain('copy');
+  expect(calls[4].args).toContain('copy');
+  expect(manager.snapshot()).toMatchObject({mode:'shared',encoder:'libx264'});
+  expect(manager.snapshot().sources.map(x=>x.id)).toEqual(['yt','fb']);
+  await manager.stop();
+});
+
+test('multi-output Facebook refuses a GPU fallback when x264 is unavailable',async()=>{
+  const manager=new MultiOutputManager({spawnProcess:()=>fakeProcess()});
+  await expect(manager.start({
+    runtime:{...runtime,supported:[{id:'h264_amf',label:'AMD hardware encoder'}]},
+    output,destinations:[fb,yt]
+  })).rejects.toThrow('requires software H.264');
+  expect(manager.snapshot().sources).toHaveLength(0);
 });

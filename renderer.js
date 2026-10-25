@@ -1,21 +1,30 @@
 const actionConfirmDialog = document.getElementById('action-confirm');
 const actionConfirmMessage = document.getElementById('action-confirm-message');
 const actionConfirmAccept = document.getElementById('action-confirm-accept');
+const actionConfirmExclude = document.getElementById('action-confirm-exclude');
 
-function confirmAction(message, acceptLabel) {
-  if (actionConfirmDialog.open) return Promise.resolve(false);
+function chooseAction(message, acceptLabel, allowExcludeFacebook = false, allowPrimary = true) {
+  if (actionConfirmDialog.open) return Promise.resolve('cancel');
   const previousFocus = document.activeElement;
   actionConfirmMessage.textContent = message;
   actionConfirmAccept.textContent = acceptLabel;
+  actionConfirmAccept.hidden = !allowPrimary;
+  actionConfirmExclude.hidden = !allowExcludeFacebook;
   actionConfirmDialog.returnValue = 'cancel';
   return new Promise((resolve) => {
     actionConfirmDialog.addEventListener('close', () => {
-      resolve(actionConfirmDialog.returnValue === 'confirm');
+      actionConfirmExclude.hidden = true;
+      actionConfirmAccept.hidden = false;
+      resolve(actionConfirmDialog.returnValue || 'cancel');
       if (previousFocus?.isConnected) previousFocus.focus();
     }, { once: true });
     actionConfirmDialog.showModal();
   });
 }
+function confirmAction(message, acceptLabel) {
+  return chooseAction(message, acceptLabel).then(value => value === 'confirm');
+}
+
 
 const tabs = [...document.querySelectorAll('.tab')];
 const pages = [...document.querySelectorAll('.page')];
@@ -1825,6 +1834,48 @@ function renderLiveDestinations() {
   // button. The click handler independently refreshes backend state.
   goLiveButton.textContent = anyActive ? 'Stop all outputs' : 'Connect & start all';
 }
+// The saved GPU choice remains unchanged. Compatibility is selected for this
+// streaming session only, and only after the operator approves the warning.
+async function chooseFacebookStreamDestinations(config, ids, running = null) {
+  const chosen = ids.map(id => destinations.find(d => d.id === id)).filter(Boolean);
+  const hasFacebook = chosen.some(isFacebookDestination) ||
+    (running?.sources || []).some(source =>
+      destinations.some(d => d.id === source.id && isFacebookDestination(d)));
+  if (!hasFacebook) return ids;
+  const hasOtherDestination = chosen.some(d => !isFacebookDestination(d)) ||
+    (running?.sources || []).some(source =>
+      destinations.some(d => d.id === source.id && !isFacebookDestination(d)));
+  if (!hasOtherDestination) return ids; // Facebook alone uses the tested direct x264 pipeline.
+
+  const selected = config.output?.encoderPreference || 'auto';
+  const activeSharedEncoder = running?.sources?.length
+    ? (running.mode === 'direct' ? 'libx264' : running.encoder)
+    : null;
+  const runtime = await window.liturgiaStream.getEncoderInfo();
+  const chosenEncoder = activeSharedEncoder || (selected === 'auto' ? runtime?.encoder?.id : selected);
+  const available = activeSharedEncoder === 'libx264' || runtime?.supported?.some(e => e.id === 'libx264');
+  if (!available) {
+    const answer = await chooseAction(
+      'Facebook streaming requires software H.264 (x264), but this FFmpeg installation does not provide it. You can stream to the other destinations without Facebook, or cancel and update FFmpeg.',
+      'Switch to software x264', true, false);
+    return answer === 'exclude-facebook'
+      ? ids.filter(id => !isFacebookDestination(destinations.find(d => d.id === id)))
+      : null;
+  }
+  if (chosenEncoder === 'libx264') return ids;
+  const encoderWarning = chosenEncoder === 'h264_amf'
+    ? 'Facebook playback failed with AMD AMF in our tests.'
+    : 'The configured hardware encoder (' + (chosenEncoder || 'automatic GPU encoding') + ') has not been verified for Facebook.';
+  const answer = await chooseAction(
+    encoderWarning + ' To include Facebook with other destinations, use the tested software H.264 (x264) encoder. This may use more CPU and briefly reconnect an existing stream. Switch the encoder for this session, or exclude Facebook? Your saved GPU setting will not change.',
+    'Switch to software x264', true
+  );
+  if (answer === 'cancel') return null;
+  if (answer === 'exclude-facebook') return ids.filter(id =>
+    !isFacebookDestination(destinations.find(d => d.id === id)));
+  return ids;
+}
+
 async function toggleDestination(id) {
   const item = destinations.find(d => d.id === id);
   if (!item) return;
@@ -1988,6 +2039,10 @@ async function checkLiveReadiness() {
 }
 
 async function startLiveStream(config) {
+  const ids = await chooseFacebookStreamDestinations(config,
+    (config.destinations || []).map(d => d.id));
+  if (ids === null) throw new Error('Stream setup cancelled.');
+  if (!ids.length) throw new Error('No destinations remain after excluding Facebook.');
   const scene = currentScene();
   if (sceneHasSource(scene, 'camera')) await ensureCameraReady();
   if (selectedDevices.microphoneId) await ensureMicrophoneReady();
@@ -1998,7 +2053,7 @@ async function startLiveStream(config) {
   goLiveButton.disabled = true;
   streamStatusDetail.textContent = 'Connecting to your streaming destination…';
   try {
-    await window.liturgiaStream.startOutput();
+    await window.liturgiaStream.startOutput(ids);
     if (outputActive && !userStoppingOutput) await startOutputRecorder();
   } catch (error) {
     outputActive = false;
@@ -2066,12 +2121,20 @@ goLiveButton.addEventListener('click', async () => {
   let config;
   try { config = await checkLiveReadiness(); }
   catch (error) { streamStatusDetail.textContent = error.message; return; }
-  if (!(await confirmAction('Connect all remaining destinations? Facebook will need you to press Go Live after its preview is ready.', 'Connect all'))) return;
+  const proposed = remaining.map(d => d.id);
+  const ids = await chooseFacebookStreamDestinations(config, proposed, actual);
+  if (ids === null) return;
+  if (!ids.length) {
+    streamStatusDetail.textContent = 'Facebook excluded. No additional destinations were selected.';
+    return;
+  }
+  const producerReminder = ids.some(id => isFacebookDestination(destinations.find(d => d.id === id)))
+    ? ' Facebook will need you to press Go Live after its preview is ready.' : '';
+  if (!(await confirmAction('Connect ' + ids.length + ' destination(s)?' + producerReminder, 'Connect selected'))) return;
   goLiveButton.disabled = true;
   try {
     currentOutputConfig = { ...currentOutputConfig, ...(config.output || {}) };
     if (!outputActive) { applySceneChangesLive(); outputActive = true; }
-    const ids = remaining.map(d => d.id);
     for (const id of ids) destinationStates.set(id, 'connecting');
     renderDestinationCards();
     await window.liturgiaStream.startOutput(ids);

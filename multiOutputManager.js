@@ -174,30 +174,97 @@ class MultiOutputManager extends EventEmitter {
     }
   }
 
+  // Meta's preview accepted software H.264, but rejected the same feed
+  // encoded with AMD AMF. All publishers share one elementary video stream,
+  // so a Facebook destination requires x264 for the entire shared session.
+  softwareEncoder(runtime) {
+    const candidate = runtime?.supported?.find(encoder => encoder.id === 'libx264');
+    if (!candidate) throw new Error('Facebook streaming requires software H.264 (libx264), which is missing from this FFmpeg installation.');
+    return candidate.id;
+  }
+
+  async switchSharedEncoderForFacebook(destination) {
+    const id = this.softwareEncoder(this.config.runtime);
+    if (this.currentEncoder?.id === id) return;
+    const previous = this.currentEncoder?.id;
+    this.diagnostic('encoder-selection', {requested:'facebook-compatibility',selected:id,previous});
+    // A new codec configuration requires a fresh WebM header and MPEG-TS
+    // sequence. Reconnect existing publishers; never send mixed streams.
+    this.emitStatus('reconnecting', {error:'Switching to Facebook-compatible software H.264.',retryInMs:0});
+    for (const target of this.targets.values()) {
+      target.state = 'reconnecting';
+      this.emitStatus('reconnecting', {sourceId:target.id,name:target.name,retryInMs:0,error:'Switching shared video encoder.'});
+    }
+    const previousEncoder = this.encoder;
+    this.encoder = null;
+    if (this.encoderTimer !== null) this.clearTimeoutImpl(this.encoderTimer);
+    this.encoderTimer = null;
+    const oldPublishers = [...this.targets.values()].map(target => {
+      if (target.timer !== null) this.clearTimeoutImpl(target.timer);
+      target.timer = null;
+      const child = target.child;
+      target.child = null;
+      return child;
+    }).filter(Boolean);
+    await Promise.all([...oldPublishers, previousEncoder].filter(Boolean).map(child => this.terminateProcess(child)));
+    if (this.stopRequested) return;
+    this.encoderIndex = this.config.runtime.supported.findIndex(encoder => encoder.id === id);
+    this.explicitEncoder = true; // Never fall back to a Meta-incompatible GPU codec.
+    this.addDestination(destination, false);
+    this.startEncoder();
+    for (const target of this.targets.values()) this.startPublisher(target);
+  }
+
   async start(config) {
     if (!config?.runtime?.available || !config.runtime.executablePath) throw new Error('FFmpeg is not available.');
     if (!config.runtime.supported?.length) throw new Error('No H.264 encoder is available.');
     if (!config.destinations?.length) throw new Error('Choose at least one destination.');
     if (this.state === 'stopping') throw new Error('Wait until the previous stream disconnects.');
     if (this.directPublisher) {
-      if (config.destinations.every(d=>d.id===this.directDestination?.id))
+      if (config.destinations.every(d => d.id === this.directDestination?.id))
         return {state:this.state,destinations:[this.directDestination.id],mode:'direct'};
-      throw new Error('Stop the single-destination Facebook stream before adding another destination. Connect all desired platforms together to use multi-output.');
+      // Convert the working single-Facebook direct stream into a shared x264
+      // encoder when a second platform joins. The old FFmpeg must stop before
+      // we open the new pipeline, and the recorder must send a fresh header.
+      const previous = {...this.directDestination, platform:'facebook', outputUrl:this.directDestination.outputUrl};
+      const direct = this.directPublisher;
+      this.directRestarting = true;
+      this.emitStatus('reconnecting',{error:'Switching to shared software H.264 for multiple platforms.',retryInMs:0});
+      try { await direct.stop(); }
+      finally {
+        this.directPublisher = null;
+        this.directDestination = null;
+        this.directRestarting = false;
+        this.state = 'stopped';
+      }
+      const joined = [previous,...config.destinations.filter(d=>d.id!==previous.id)];
+      return this.start({...config,destinations:joined});
     }
     if ((this.state === 'idle' || this.state === 'stopped') &&
         config.destinations.length === 1 && config.destinations[0].platform === 'facebook')
       return this.startDirectFacebook(config,config.destinations[0]);
+    const incomingFacebook = config.destinations.some(d => d.platform === 'facebook');
     if (this.state === 'idle' || this.state === 'stopped') {
       this.config = { runtime: config.runtime, output: config.output };
-      const encoderId = selectStreamingEncoder(config.runtime, config.output?.encoderPreference);
+      const encoderId = incomingFacebook
+        ? this.softwareEncoder(config.runtime)
+        : selectStreamingEncoder(config.runtime, config.output?.encoderPreference);
       if (!encoderId) throw new Error('No supported H.264 encoder is available.');
-      this.explicitEncoder = config.output?.encoderPreference && config.output.encoderPreference !== 'auto';
+      this.explicitEncoder = incomingFacebook || (config.output?.encoderPreference && config.output.encoderPreference !== 'auto');
       this.encoderIndex = config.runtime.supported.findIndex(e => e.id === encoderId);
-      this.diagnostic('encoder-selection', { requested: config.output?.encoderPreference || 'auto', selected: encoderId });
+      this.diagnostic('encoder-selection', { requested: incomingFacebook ? 'facebook-compatibility' : (config.output?.encoderPreference || 'auto'), selected: encoderId });
       this.stopRequested = false;
       this.encoderRetries = 0;
       this.targets.clear();
       this.startEncoder();
+    } else if (incomingFacebook && this.currentEncoder?.id !== 'libx264') {
+      // Adding Facebook during a GPU-encoded stream is a controlled encoder
+      // transition. Renderer confirms the brief interruption beforehand.
+      this.softwareEncoder(this.config.runtime);
+      for (const d of config.destinations) {
+        if (d.platform === 'facebook' && !this.targets.has(d.id))
+          await this.switchSharedEncoderForFacebook(d);
+      }
     }
     for (const d of config.destinations) this.addDestination(d);
     return { state: this.state, destinations: [...this.targets.keys()] };
@@ -290,12 +357,12 @@ class MultiOutputManager extends EventEmitter {
     child.once('close', finish);
   }
 
-  addDestination(d) {
+  addDestination(d, startPublisher = true) {
     if (this.targets.has(d.id)) return;
-    const target = { id: d.id, name: d.name, url: d.outputUrl,
+    const target = { id: d.id, name: d.name, platform:d.platform || 'other', url: d.outputUrl,
       child: null, timer: null, retry: 0, error: '', state: 'connecting' };
     this.targets.set(d.id, target);
-    if (!this.encoderTimer) this.startPublisher(target);
+    if (startPublisher && !this.encoderTimer) this.startPublisher(target);
     this.emitStatus('connecting', { sourceId: d.id, name: d.name });
   }
 
@@ -560,7 +627,8 @@ class MultiOutputManager extends EventEmitter {
         id:d.id,name:d.name,state:d.state,error:d.error
       }]:[]};
     }
-    return { state: this.state, sources: [...this.targets.values()].map(({id,name,state,error}) =>
+    return { state: this.state, mode:'shared', encoder:this.currentEncoder?.id || null,
+      sources: [...this.targets.values()].map(({id,name,state,error}) =>
       ({ id, name, state, error })) };
   }
 }
