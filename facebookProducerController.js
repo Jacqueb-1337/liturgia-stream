@@ -3,6 +3,7 @@ const { BrowserWindow, app, shell, clipboard } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { installProducerGuide } = require('./facebookProducerGuide');
+const { inspectProducerReception } = require('./facebookProducerIngest');
 const { isProducerUrl, hasProducerSessionId } = require('./facebookProducerSessionUrl');
 const HOME = 'https://www.facebook.com/live/producer/v2/';
 let popup = null;
@@ -14,9 +15,32 @@ let lastProducerUrl = HOME;
 let allowWindowDestruction = false;
 let producerOutputActive = false;
 let hideTimer = null;
+let inspectTimer = null;
+let ingestionState = 'unknown';
+let onIngestionState = null;
+let publisherState = 'offline';
+function setIngestionState(next) {
+  if (!['confirmed', 'awaiting', 'unknown'].includes(next) || next === ingestionState) return;
+  ingestionState = next;
+  isConnected = publisherState === 'live' && ingestionState === 'confirmed';
+  if (typeof onIngestionState === 'function' && activeSourceId) onIngestionState(activeSourceId, ingestionState);
+  pushState();
+}
+function inspectProducer() {
+  const win = popup;
+  if (!win || win.isDestroyed() || !isProducerUrl(win.webContents.getURL())) return;
+  void win.webContents.executeJavaScript('('+inspectProducerReception.toString()+')()',true)
+    .then(state => {
+      if (popup === win && !win.isDestroyed()) setIngestionState(state);
+    }).catch(() => {});
+}
+function stopInspection() {
+  if (inspectTimer !== null) clearInterval(inspectTimer);
+  inspectTimer = null;
+}
 const HIDE_AFTER_LIVE_MS = 12000;
 function clearHideTimer() { if (hideTimer !== null) clearTimeout(hideTimer); hideTimer = null; }
-app.on('before-quit', () => { allowWindowDestruction = true; clearHideTimer(); });
+app.on('before-quit', () => { allowWindowDestruction = true; clearHideTimer(); stopInspection(); });
 const savedPath = () => path.join(app.getPath('userData'),'facebook-producer-url.json');
 const PRODUCER_TTL_MS = 4 * 60 * 60 * 1000;
 function hasValidProducerSession(sourceId) {
@@ -50,6 +74,9 @@ function recoverUrl() {
     lastProducerUrl === HOME ? 'Producer setup page' : 'saved session URL');
 }
 function getActiveSourceId(){return activeSourceId;}
+function isFacebookReceptionConfirmed(sourceId) {
+  return !!sourceId && sourceId === activeSourceId && ingestionState === 'confirmed' && publisherState === 'live';
+}
 function isActiveProducerSender(sender) {
   return !!popup && !popup.isDestroyed() && popup.webContents === sender;
 }
@@ -101,6 +128,7 @@ async function readProducerPageKey(sourceId) {
 function closeFacebookProducer(sourceId = null) {
   if (sourceId && sourceId !== activeSourceId) return false;
   clearHideTimer();
+  stopInspection();
   const win = popup;
   if (!win || win.isDestroyed()) return false;
   // Explicit disconnect releases the embedded web session and its resources.
@@ -126,6 +154,7 @@ function openFacebookProducer(mainWindow, options = {}) {
   activeMode = options.mode === 'manual' ? 'manual' : options.mode === 'publish' ? 'publish' : 'connect';
   automationEnabled = activeMode !== 'manual';
   activeSourceId = requestedSourceId;
+  onIngestionState = typeof options.onIngestionState === 'function' ? options.onIngestionState : onIngestionState;
   if (popup && !popup.isDestroyed()) {
     clearHideTimer();
     if (automationEnabled) {
@@ -139,6 +168,8 @@ function openFacebookProducer(mainWindow, options = {}) {
   }
   isConnected = false;
   producerOutputActive = false;
+  ingestionState = 'unknown';
+  publisherState = 'offline';
   recoverUrl();
   const win=new BrowserWindow({show:!automationEnabled,width:1100,height:850,minWidth:780,minHeight:580,
     parent:mainWindow&&!mainWindow.isDestroyed()?mainWindow:undefined,
@@ -147,6 +178,10 @@ function openFacebookProducer(mainWindow, options = {}) {
       backgroundThrottling:false,preload:path.join(__dirname,'facebookProducerPreload.js')}
   });
   popup=win;
+  // Observe both hidden and manually opened Producer. The observer never
+  // changes Facebook settings, clicks buttons, or reads stream keys.
+  inspectTimer = setInterval(inspectProducer, 2500);
+  inspectTimer.unref?.();
   const inject=async()=>{
     if(win.isDestroyed() || !isProducerUrl(win.webContents.getURL()))return;
     if (automationEnabled) {
@@ -157,13 +192,14 @@ function openFacebookProducer(mainWindow, options = {}) {
   win.webContents.on('did-finish-load',()=>{
     recordUrl(win.webContents.getURL());
     void inject();
+    inspectProducer();
     if (isConnected) scheduleBackgroundHide();
   });
   // The FFmpeg publisher can become ready before Electron shows Producer.
   // In that case the original hide scheduling attempt does nothing; retry
   // when the native window actually becomes visible.
   win.on('show',()=>{if(isConnected) scheduleBackgroundHide();});
-  win.webContents.on('did-navigate-in-page',(_e,url)=>{recordUrl(url);void inject();});
+  win.webContents.on('did-navigate-in-page',(_e,url)=>{recordUrl(url);void inject();inspectProducer();});
   win.webContents.on('did-navigate',(_e,url)=>recordUrl(url));
   win.webContents.on('will-navigate',(event,url)=>{
     try { const u=new URL(url);if(u.protocol!=='https:' || !/(^|\.)facebook\.com$/.test(u.hostname)) {event.preventDefault();if(u.protocol==='https:') void shell.openExternal(url);} }catch (_){event.preventDefault();}
@@ -182,33 +218,40 @@ function openFacebookProducer(mainWindow, options = {}) {
   });
   win.on('closed',()=>{
     clearHideTimer();
-    if(popup===win){popup=null;activeSourceId=null;isConnected=false;producerOutputActive=false;}
+    stopInspection();
+    if(popup===win){
+      const oldSource = activeSourceId;
+      popup=null;activeSourceId=null;isConnected=false;producerOutputActive=false;
+      ingestionState='unknown';publisherState='offline';
+      if(oldSource && typeof onIngestionState === 'function') onIngestionState(oldSource,'unknown');
+    }
   });
   void win.loadURL(lastProducerUrl).catch(()=>{if(!win.isDestroyed()&&lastProducerUrl!==HOME)void win.loadURL(HOME);});
   return win;
 }
 function pushState(){
   if(!popup||popup.isDestroyed())return;
-  void popup.webContents.executeJavaScript('window.__liturgiaGuide?.setState('+JSON.stringify({mode:activeMode,connected:isConnected,automation:automationEnabled})+')').catch(()=>{});
+  void popup.webContents.executeJavaScript('window.__liturgiaGuide?.setState('+JSON.stringify({mode:activeMode,connected:isConnected,automation:automationEnabled,publisherState})+')').catch(()=>{});
 }
 function updateFacebookProducer(status){
   if(!popup||popup.isDestroyed()||!status?.sourceId||status.sourceId!==activeSourceId)return;
+  publisherState = status.state;
   if(status.state==='live'){
     producerOutputActive=true;
-    isConnected=true;
-    // Keep the DOM/session alive even if the visible window is dismissed.
-    // Delay auto-hiding so Meta's preview has time to appear; users can
-    // reopen the same tab at any time without a page reload.
-    scheduleBackgroundHide();
+    // FFmpeg's progress counter does not prove Meta received the stream.
+    isConnected = ingestionState === 'confirmed';
+    if(isConnected) scheduleBackgroundHide();
   }else if(status.state==='reconnecting'||status.state==='connecting'){
     producerOutputActive=true;
     isConnected=false;
+    setIngestionState('unknown');
     clearHideTimer();
   }else if(status.state==='stopped'){
     producerOutputActive=false;
     isConnected=false;
+    setIngestionState('unknown');
     clearHideTimer();
   }
   pushState();
 }
-module.exports={openFacebookProducer,closeFacebookProducer,updateFacebookProducer,getActiveSourceId,isActiveProducerSender,readProducerPageKey,isProducerUrl,hasValidProducerSession};
+module.exports={openFacebookProducer,closeFacebookProducer,updateFacebookProducer,getActiveSourceId,isFacebookReceptionConfirmed,isActiveProducerSender,readProducerPageKey,isProducerUrl,hasValidProducerSession};

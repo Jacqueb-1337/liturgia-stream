@@ -1300,10 +1300,27 @@ let editingDestinationId = null;
 let destinations = [];
 const destinationStates = new Map();
 const destinationErrors = new Map();
+const facebookIngestionStates = new Map();
 let pendingSavedStreamConfig = null;
 
 function destinationState(id) {
   return destinationStates.get(id) || 'offline';
+}
+function destinationDisplayState(item) {
+  const current = destinationState(item.id);
+  if (current === 'live' && isFacebookDestination(item) &&
+      facebookIngestionStates.get(item.id) !== 'confirmed') return 'unconfirmed';
+  return current;
+}
+function destinationDisplayText(item) {
+  const state = destinationDisplayState(item);
+  return state === 'unconfirmed'
+    ? (facebookIngestionStates.get(item.id) === 'awaiting'
+        ? 'Waiting for Facebook' : 'Facebook unverified')
+    : state === 'live' ? 'Sending video'
+    : state === 'reconnecting' ? 'Retrying'
+    : state === 'connecting' ? 'Connecting'
+    : 'Offline';
 }
 const facebookConnectionErrors = new Map();
 const facebookSessionValid = new Map();
@@ -1384,28 +1401,6 @@ function facebookHelpButton(item) {
   return button;
 }
 
-function renderFacebookManualSources() {
-  const select = document.getElementById('facebook-manual-destination');
-  const button = document.getElementById('facebook-manual-open');
-  if (!select || !button) return;
-  const prior = select.value;
-  const options = destinations.filter(isFacebookDestination);
-  select.replaceChildren();
-  for (const item of options) {
-    const option = document.createElement('option');
-    option.value = item.id;
-    option.textContent = item.name;
-    select.append(option);
-  }
-  if (options.some(item => item.id === prior)) select.value = prior;
-  button.disabled = !options.length;
-  if (!options.length) {
-    const placeholder = document.createElement('option');
-    placeholder.textContent = 'Configure Facebook in Stream Setup first';
-    placeholder.value = '';
-    select.append(placeholder);
-  }
-}
 function renderDestinationCards() {
   destinationGrid.replaceChildren();
   for (const item of destinations) {
@@ -1418,12 +1413,10 @@ function renderDestinationCards() {
     const name = document.createElement('strong');
     name.textContent = item.name;
     const state = document.createElement('span');
-    state.className = 'destination-state destination-state-' + destinationState(item.id);
+    state.className = 'destination-state destination-state-' + destinationDisplayState(item);
     const current = destinationState(item.id);
-    state.textContent = current === 'offline' ? 'Click to connect' :
-      current === 'live' ? 'Sending stream · click to disconnect' :
-      current === 'reconnecting' ? 'Reconnecting · click to disconnect' :
-      current === 'connecting' ? 'Connecting · click to disconnect' : 'Click to connect';
+    state.textContent = destinationDisplayText(item) +
+      (current === 'offline' ? ' · click to connect' : ' · click to disconnect');
     const host = document.createElement('small');
     if (current === 'reconnecting' && destinationErrors.has(item.id)) {
       const failure = document.createElement('small');
@@ -1447,6 +1440,21 @@ function renderDestinationCards() {
     remove.addEventListener('click', () => { void deleteDestination(item.id); });
     const fbHelp = facebookHelpButton(item);
     if (fbHelp) actions.append(fbHelp);
+    if (isFacebookDestination(item)) {
+      const settings = document.createElement('button');
+      settings.type = 'button';
+      settings.className = 'facebook-producer-settings';
+      settings.title = 'Edit Facebook broadcast settings in Producer';
+      settings.setAttribute('aria-label', 'Open Facebook Producer settings for ' + item.name);
+      settings.innerHTML = '<i class="fa-solid fa-sliders" aria-hidden="true"></i>';
+      settings.addEventListener('click', async () => {
+        settings.disabled = true;
+        try { await window.liturgiaStream.openFacebookProducer('manual', item.id); }
+        catch (error) { destinationStatus.textContent = 'Could not open Facebook Producer: ' + error.message; }
+        finally { settings.disabled = false; }
+      });
+      actions.append(settings);
+    }
     actions.append(edit, remove);
     tile.append(open, actions);
     destinationGrid.append(tile);
@@ -1460,7 +1468,6 @@ function renderDestinationCards() {
   add.addEventListener('click', () => openDestinationEditor(null));
   destinationGrid.append(add);
   if (typeof renderLiveDestinations === 'function') renderLiveDestinations();
-  renderFacebookManualSources();
 }
 
 function openDestinationEditor(id) {
@@ -1786,6 +1793,48 @@ function compactDestinationError(raw) {
   if (reason) return reason[0].slice(0, 75);
   return error.replace(/\[[^\]]+\]/g, '').replace(/Error opening output files?:?/gi, '').trim().slice(0, 90) || 'Connection failed';
 }
+function renderAggregateStreamStatus() {
+  const active = destinations.filter(d => destinationState(d.id) !== 'offline');
+  const confirmed = active.filter(d => destinationState(d.id) === 'live' &&
+    (!isFacebookDestination(d) || facebookIngestionStates.get(d.id) === 'confirmed'));
+  const pendingFacebook = active.filter(d => isFacebookDestination(d) &&
+    destinationState(d.id) === 'live' && facebookIngestionStates.get(d.id) !== 'confirmed');
+  const pending = active.filter(d => !confirmed.includes(d));
+  if (!active.length) {
+    streamStatusLabel.textContent = 'Not streaming';
+    largeStatusDot.classList.remove('live');
+  } else if (confirmed.length) {
+    streamStatusLabel.textContent = pending.length ? 'Sending video (partial)' : 'Sending video';
+    largeStatusDot.classList.add('live');
+  } else {
+    streamStatusLabel.textContent = active.some(d => destinationState(d.id) === 'reconnecting')
+      ? 'Reconnecting…' : 'Connecting…';
+    largeStatusDot.classList.remove('live');
+  }
+  if (pendingFacebook.length) {
+    const explicitlyWaiting = pendingFacebook.some(d => facebookIngestionStates.get(d.id) === 'awaiting');
+    streamStatusDetail.textContent = explicitlyWaiting
+      ? 'FFmpeg is transmitting, but Facebook Producer still asks to connect streaming software.'
+      : 'FFmpeg is transmitting. Waiting for Facebook Producer to confirm a received video preview.';
+  } else if (confirmed.length && !pending.length) {
+    streamStatusDetail.textContent = confirmed.map(d => d.name).join(', ') + ' receiving video.';
+  } else if (confirmed.length) {
+    streamStatusDetail.textContent = confirmed.map(d => d.name).join(', ') +
+      ' receiving video; other destinations are connecting or retrying.';
+  }
+  if (confirmed.length && !outputStartedAt) {
+    outputStartedAt = Date.now();
+    streamElapsed.hidden = false;
+    updateStreamElapsed();
+    if (outputClockTimer === null) outputClockTimer = window.setInterval(updateStreamElapsed, 1000);
+  } else if (!confirmed.length && outputStartedAt) {
+    outputStartedAt = 0;
+    if (outputClockTimer !== null) window.clearInterval(outputClockTimer);
+    outputClockTimer = null;
+    streamElapsed.hidden = true;
+    streamElapsed.textContent = 'Duration 00:00:00';
+  }
+}
 function renderLiveDestinations() {
   const list = document.getElementById('live-target-statuses');
   if (!list) return;
@@ -1793,21 +1842,28 @@ function renderLiveDestinations() {
   for (const d of destinations) {
     const line = document.createElement('div');
     line.className = 'live-target-row';
+    const action = document.createElement('button');
+    action.type = 'button';
+    action.className = 'live-target-connect';
+    const current = destinationState(d.id);
+    action.setAttribute('aria-label', (current === 'offline' ? 'Connect ' : 'Disconnect ') + d.name);
+    action.title = current === 'offline' ? 'Connect this destination' : 'Disconnect this destination';
     const name = document.createElement('span');
+    name.className = 'live-target-name';
     name.textContent = d.name;
     const state = document.createElement('span');
-    state.className = 'destination-state destination-state-' + destinationState(d.id);
-    const current = destinationState(d.id);
-    state.textContent = current === 'offline' ? 'Offline' : current === 'live' ? 'Sending video' :
-      current === 'reconnecting' ? 'Retrying' : 'Connecting';
-    line.append(name, state);
+    state.className = 'destination-state destination-state-' + destinationDisplayState(d);
+    state.textContent = destinationDisplayText(d);
+    action.append(name, state);
     if (current === 'reconnecting' && destinationErrors.has(d.id)) {
       const failure = document.createElement('span');
       failure.className = 'destination-error-detail';
       failure.title = destinationErrors.get(d.id);
       failure.textContent = compactDestinationError(destinationErrors.get(d.id));
-      line.append(failure);
+      action.append(failure);
     }
+    action.addEventListener('click', () => { void toggleDestination(d.id); });
+    line.append(action);
     const fbHelp = facebookHelpButton(d);
     if (fbHelp) line.append(fbHelp);
     list.append(line);
@@ -1862,11 +1918,20 @@ function closeFacebookRecovery(sourceId = null) {
   facebookRecoveryUi.key.value = '';
   facebookRecoverySourceId = null;
 }
+window.liturgiaStream.onFacebookIngestionState(({sourceId, state}) => {
+  if (!destinations.some(d => d.id === sourceId && isFacebookDestination(d))) return;
+  if (!['confirmed','awaiting','unknown'].includes(state)) return;
+  facebookIngestionStates.set(sourceId,state);
+  if (state === 'confirmed' && destinationState(sourceId) === 'live') closeFacebookRecovery(sourceId);
+  renderDestinationCards();
+  renderAggregateStreamStatus();
+});
 window.liturgiaStream.onFacebookRecoveryNeeded(async ({sourceId, reason}) => {
   const item = destinations.find(d => d.id === sourceId && isFacebookDestination(d));
   if (!item) return;
   const actual = await window.liturgiaStream.getOutputStatus();
-  if (actual.sources?.some(s => s.id === sourceId && s.state === 'live')) return;
+  if (actual.sources?.some(s => s.id === sourceId && s.state === 'live') &&
+      facebookIngestionStates.get(sourceId) === 'confirmed') return;
   facebookRecoverySourceId = sourceId;
   facebookRecoveryUi.message.textContent = item.name + ': ' +
     (reason || 'Facebook has not confirmed a video connection.') +
@@ -1905,31 +1970,17 @@ facebookRecoveryUi.cancel.addEventListener('click', async () => {
   catch (error) { facebookRecoveryUi.status.textContent = error.message; }
   finally { facebookRecoveryUi.cancel.disabled = false; }
 });
-document.getElementById('facebook-manual-open').addEventListener('click', async () => {
-  const id = document.getElementById('facebook-manual-destination').value;
-  if (!id) return;
-  const label = document.getElementById('facebook-manual-status');
-  try {
-    await window.liturgiaStream.openFacebookProducer('manual', id);
-    label.textContent = 'Facebook Producer opened for manual editing. No connection automation is running in this window.';
-  } catch (error) { label.textContent = 'Could not open Facebook Producer: ' + error.message; }
-});
 window.liturgiaStream.onFacebookHelp(id => {
   const d = destinations.find(x => x.id === id);
   if (!d) return;
   streamStatusDetail.textContent = 'Facebook RTMP connection failed for ' + d.name +
     '. Check the connection details and stream key. Producer can help confirm whether Facebook is receiving video. Only press Go Live after a preview appears.';
-  document.getElementById('facebook-producer-help').hidden = false;
+  renderDestinationCards();
 });
 document.getElementById('facebook-publish-guide').addEventListener('click', () => {
   facebookPublishRequested = true;
   renderDestinationCards();
   streamStatusDetail.textContent = 'Click the pulsing Facebook link to connect in Producer. Publish only after Facebook shows a video preview.';
-});
-document.getElementById('facebook-producer-help').addEventListener('click', async () => {
-  const source = destinations.find(d => isFacebookDestination(d) && destinationState(d.id) === 'reconnecting') || destinations.find(isFacebookDestination);
-  try { await openFacebookWithOutput(source); }
-  catch (error) { streamStatusDetail.textContent = 'Facebook connection could not start: ' + error.message; }
 });
 document.getElementById('apply-scene-live').addEventListener('click', () => {
   if (!outputActive || !sceneChangesPending) return;
@@ -1944,7 +1995,10 @@ async function handleOutputStatus(status) {
       facebookConnectionStartedAt.delete(status.sourceId);
     }
     if (status.state === 'reconnecting') destinationErrors.set(status.sourceId, String(status.error || 'Connection interrupted.').replace(/rtmps?:\/\/\S+/gi, '[stream destination]').slice(0, 180));
-    if (status.state === 'live' || status.state === 'stopped') destinationErrors.delete(status.sourceId);
+    if (status.state === 'stopped' || (status.state === 'live' &&
+       (!isFacebookDestination(destinations.find(d => d.id === status.sourceId)) ||
+        facebookIngestionStates.get(status.sourceId) === 'confirmed')))
+      destinationErrors.delete(status.sourceId);
     const fbDestination = destinations.find(d => d.id === status.sourceId);
     if (fbDestination && isFacebookDestination(fbDestination)) {
       if (status.state === 'connecting') scheduleFacebookConnectionHelp(status.sourceId);
@@ -1957,21 +2011,19 @@ async function handleOutputStatus(status) {
       }
     }
     destinationStates.set(status.sourceId, status.state === 'stopped' ? 'offline' : status.state);
+    if (status.state === 'stopped' || status.state === 'connecting' || status.state === 'reconnecting')
+      facebookIngestionStates.delete(status.sourceId);
     renderDestinationCards();
     if (status.state === 'live') {
-      if (!outputStartedAt) {
-        outputStartedAt = Date.now();
-        streamElapsed.hidden = false;
-        updateStreamElapsed();
-        outputClockTimer = window.setInterval(updateStreamElapsed, 1000);
-      }
       streamStatusLabel.textContent = 'Sending video';
       largeStatusDot.classList.add('live');
       // Replace any stale failure text as soon as this publisher transmits.
       const pending = destinations.filter(d => destinationState(d.id) === 'reconnecting').map(d => d.name);
       streamStatusDetail.textContent = (status.name || 'Destination') + ' is sending video.' +
         (pending.length ? ' Still reconnecting: ' + pending.join(', ') + '.' : '');
-      closeFacebookRecovery(status.sourceId);
+      if (!isFacebookDestination(fbDestination) ||
+          facebookIngestionStates.get(status.sourceId) === 'confirmed')
+        closeFacebookRecovery(status.sourceId);
     }
     if (status.state === 'reconnecting') {
       const liveNames = destinations.filter(d => destinationState(d.id) === 'live').map(d => d.name);
@@ -1986,6 +2038,7 @@ async function handleOutputStatus(status) {
       }
     }
     if (status.state === 'stopped') closeFacebookRecovery(status.sourceId);
+    renderAggregateStreamStatus();
     return;
   }
   if (status.state === 'awaiting-input') {
@@ -1998,12 +2051,6 @@ async function handleOutputStatus(status) {
     }
     streamStatusLabel.textContent = 'Connecting…';
   } else if (status.state === 'live') {
-    if (!outputStartedAt) {
-      outputStartedAt = Date.now();
-      streamElapsed.hidden = false;
-      updateStreamElapsed();
-      outputClockTimer = window.setInterval(updateStreamElapsed, 1000);
-    }
     streamStatusLabel.textContent = 'Sending video';
     largeStatusDot.classList.add('live');
     const fps = Number.isFinite(status.fps) ? `${Math.round(status.fps)} FPS` : 'Sending video';
@@ -2045,6 +2092,7 @@ async function handleOutputStatus(status) {
     streamStatusLabel.textContent = 'Not streaming';
     streamStatusDetail.textContent = 'Your settings are saved for next time.';
     destinationStates.clear();
+    facebookIngestionStates.clear();
     renderDestinationCards();
     goLiveButton.disabled = false;
   } else if (status.state === 'connecting') {
@@ -2056,6 +2104,7 @@ async function handleOutputStatus(status) {
     goLiveButton.disabled = applyingStreamSettings;
   }
   if (applyingStreamSettings) goLiveButton.disabled = true;
+  if (status.state !== 'stopped') renderAggregateStreamStatus();
   // Keep Run Update disabled if a stream starts after the download completed.
   if (typeof currentUpdateState !== 'undefined') renderUpdateStatus(currentUpdateState);
 }
@@ -2147,7 +2196,7 @@ goLiveButton.addEventListener('click', async () => {
   for (const d of destinations) {
     const source = (actual.sources || []).find(item => item.id === d.id);
     destinationStates.set(d.id, source?.state || 'offline');
-    if (source?.state === 'live') destinationErrors.delete(d.id);
+    if (source?.state === 'live' && (!isFacebookDestination(d) || facebookIngestionStates.get(d.id) === 'confirmed')) destinationErrors.delete(d.id);
   }
   outputActive = activeIds.size > 0;
   renderDestinationCards();

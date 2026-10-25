@@ -266,7 +266,7 @@ body:has(#page-scenes.active) main {
 .live-target-row { display:flex; align-items:center; gap:8px; }
 .live-target-row .facebook-connection-help { margin-left:auto; }
 .destination-error-detail {display:block;color:#f1a6a6;font-size:11px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.live-target-row .destination-error-detail { flex:1 1 0; min-width:0; max-width:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.live-target-connect .destination-error-detail { flex:1 1 0; min-width:0; max-width:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .properties-heading {
   margin: 15px 0 3px;
   padding-top: 10px;
@@ -665,14 +665,14 @@ body:has(#page-scenes.active) main {
 .destination-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(185px,1fr));gap:11px;max-width:1120px;margin-bottom:12px}
 .destination-tile,.destination-add{min-height:112px;background:var(--surface);border:1px solid var(--border);border-radius:9px;position:relative;overflow:hidden}
 .destination-tile:hover,.destination-add:hover{border-color:#5e737f}
-.destination-connect{display:flex;flex-direction:column;align-items:flex-start;gap:7px;width:100%;height:100%;min-height:112px;padding:15px 57px 14px 15px;border:0;background:transparent;color:var(--text);text-align:left;cursor:pointer}
+.destination-connect{display:flex;flex-direction:column;align-items:flex-start;gap:7px;width:100%;height:100%;min-height:112px;padding:15px 14px 44px 15px;border:0;background:transparent;color:var(--text);text-align:left;cursor:pointer}
 .destination-connect strong{font-size:14px;max-width:100%;overflow-wrap:anywhere}
 .destination-connect small{font-size:10px;color:var(--muted);max-width:100%;word-break:break-all}
 .destination-state{font-size:11px;color:var(--muted);font-weight:600}
 .destination-state-live{color:var(--green)}
 .destination-state-connecting{color:#84cfff}
 .destination-state-reconnecting{color:#f4c273}
-.destination-tile-actions{position:absolute;top:8px;right:7px;display:flex;gap:4px}
+.destination-tile-actions{position:absolute;bottom:8px;right:7px;display:flex;gap:4px}
 .destination-tile-actions button{width:24px;height:27px;display:grid;place-items:center;border:1px solid var(--border);border-radius:5px;background:var(--surface-raised);color:var(--text);cursor:pointer}
 .destination-tile-actions button:hover{background:#39454a}
 .destination-tile-actions .destination-tile-trash:hover{background:#623232}
@@ -697,11 +697,14 @@ body:has(#page-scenes.active) main {
 .button.danger:hover{background:#603030}
 .live-target-statuses{display:grid;gap:7px;margin-top:13px;min-width:0;max-width:100%}
 .live-target-row{display:flex;align-items:center;justify-content:space-between;gap:9px;font-size:12px;padding:7px;border:1px solid var(--border);border-radius:6px;min-width:0;max-width:100%;box-sizing:border-box;overflow:hidden}
-.live-target-row > span:first-child{flex:0 1 105px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.live-target-row > .destination-state{flex:0 0 auto;white-space:nowrap}
-.live-target-row > .facebook-connection-help{flex:0 0 30px;margin-left:auto}
-.facebook-manual-panel{max-width:720px}
-.facebook-manual-panel select{display:block;max-width:420px;margin:9px 0 14px}
+.live-target-row > .facebook-connection-help{flex:0 0 30px;margin-left:0}
+.live-target-connect{display:flex;align-items:center;justify-content:space-between;flex:1 1 0;gap:8px;min-width:0;border:0;border-radius:4px;padding:8px;background:transparent;color:inherit;cursor:pointer;font:inherit;text-align:left}
+.live-target-connect:hover{background:#ffffff12}
+.live-target-connect:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.live-target-name{flex:0 1 105px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-target-connect > .destination-state{flex:0 0 auto;white-space:nowrap}
+.destination-tile-actions .facebook-producer-settings{cursor:pointer}
+.destination-state-unconfirmed{color:#efc47d}
 .facebook-recovery-dialog{width:min(540px,calc(100vw - 32px));max-width:540px;padding:25px;border:1px solid #5b7d9a;border-radius:14px;background:#142536;color:white;box-shadow:0 18px 48px #0008}
 .facebook-recovery-dialog::backdrop{background:#030914b8}
 .facebook-recovery-dialog h2{font-size:20px;margin:0 0 12px}
@@ -710,7 +713,6 @@ body:has(#page-scenes.active) main {
 .facebook-recovery-actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:18px}
 .facebook-recovery-actions button{flex:1 1 140px}
 .facebook-recovery-dialog #facebook-recovery-status{min-height:20px;overflow-wrap:anywhere}
-#facebook-producer-help{margin-top:8px}
 @media(max-width:680px){.destination-grid{grid-template-columns:repeat(auto-fill,minmax(155px,1fr))}.quality-panel{padding:15px}}
 
 @media (max-height: 600px) {

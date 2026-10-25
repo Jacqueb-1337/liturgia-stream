@@ -6,6 +6,7 @@ function installProducerGuide() {
   if (window.__liturgiaGuide) return;
   let enabled = true;
   let connected = false;
+  let publisherState = 'offline';
   let startedAt = Date.now();
   let softwareReadyAt = 0;
   let softwareClickAttempted = false;
@@ -56,7 +57,12 @@ function installProducerGuide() {
     // Do not ask for another key immediately. Give the first publisher
     // attempt time to reach Meta. Report once and let Liturgia display
     // recovery controls in its own dialog, without navigating the page.
-    if (!recoverySent && Date.now() - startedAt >= 17000 && !connected) {
+    const producerWaiting = /connect streaming software to go live/i.test(document.body.innerText || '');
+    const timedOut = Date.now() - startedAt >= 30000;
+    const failed = !!lastFailure || publisherState === 'reconnecting' || producerWaiting || timedOut;
+    // FFmpeg output without an explicit Facebook rejection remains unverified,
+    // not an automatic stream-key failure. Do not interrupt a valid preview.
+    if (!recoverySent && Date.now() - startedAt >= 17000 && !connected && failed) {
       recoverySent = true;
       window.liturgiaProducer.requestRecovery(lastFailure || 'Facebook has not confirmed a video connection.').catch(() => {});
     }
@@ -75,6 +81,7 @@ function installProducerGuide() {
       }
       enabled = nextEnabled;
       connected = !!data.connected;
+      publisherState = data.publisherState || publisherState;
       if (connected) recoverySent = false;
       tick();
     },

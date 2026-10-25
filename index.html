@@ -37,7 +37,6 @@
   <nav class="tabs" aria-label="Main sections">
     <button class="tab active" data-page="live">Live</button>
     <button class="tab" data-page="scenes">Scenes</button>
-    <button class="tab" data-page="sources">Sources</button>
     <button class="tab" data-page="video">Video Devices</button>
     <button class="tab" data-page="audio">Audio Devices</button>
     <button class="tab" data-page="stream">Stream Setup</button>
@@ -73,7 +72,6 @@
             <button class="button secondary wide" id="facebook-publish-guide" type="button" hidden>Go Live on Facebook</button>
             <button class="button secondary wide" id="apply-scene-live" hidden>Go Live with Changes</button>
             <div id="live-target-statuses" class="live-target-statuses"></div>
-            <button id="facebook-producer-help" class="button secondary wide" type="button" hidden>Reconnect Facebook in background</button>
             <p class="helper" id="stream-status-detail">Choose a destination and devices, then go live.</p>
             <p class="stream-elapsed" id="stream-elapsed" hidden>Duration 00:00:00</p>
           </div>
@@ -173,18 +171,6 @@
             </div>
           </div>
         </div>
-      </div>
-    </section>
-
-    <section class="page" id="page-sources">
-      <div class="page-heading"><div><p class="eyebrow">PLATFORMS</p><h1>Sources</h1><p class="muted">Open external platform controls when you need to edit a broadcast.</p></div></div>
-      <div class="device-card form-card facebook-manual-panel">
-        <h2>Facebook Live Producer</h2>
-        <p class="helper">Edit visibility, audience, description and other Facebook broadcast settings here. This opens the real Producer page visibly, without connection automation or an overlaid assistant. The link button on Live and Stream Setup connects automatically in the background.</p>
-        <label for="facebook-manual-destination">Facebook destination</label>
-        <select id="facebook-manual-destination"><option value="">No Facebook destination configured</option></select>
-        <button id="facebook-manual-open" class="button secondary" type="button">Open Facebook Producer settings</button>
-        <p id="facebook-manual-status" class="helper" role="status"></p>
       </div>
     </section>
 

@@ -12,13 +12,14 @@ test('Facebook link always exists and launches a hidden Producer session', () =>
   expect(controller).toContain('if (automationEnabled) {');
   expect(controller).toContain('popup.hide()');
 });
-test('manual Producer is accessed separately from the Sources tab', () => {
+test('manual Producer is a compact per-Facebook action in Stream Setup, not a separate tab', () => {
   const html = src('index.html');
   const renderer = src('renderer.js');
   const controller = src('facebookProducerController.js');
-  expect(html).toContain('data-page="sources"');
-  expect(html).toContain('facebook-manual-open');
-  expect(renderer).toContain("openFacebookProducer('manual', id)");
+  expect(html).not.toContain('data-page="sources"');
+  expect(html).toContain('id="page-stream"');
+  expect(renderer).toContain("className = 'facebook-producer-settings'");
+  expect(renderer).toContain("openFacebookProducer('manual', item.id)");
   expect(controller).toContain("activeMode = options.mode === 'manual'");
   expect(controller).toContain('automationEnabled = activeMode !==');
 });
@@ -58,9 +59,10 @@ test('stream status button refreshes backend state and respects the clicked acti
   expect(renderer).toContain('if (clickedToStop !== (activeIds.size > 0)) return;');
   expect(renderer).toContain("goLiveButton.textContent = anyActive ? 'Stop all outputs'");
   expect(renderer).toContain('closeFacebookRecovery(status.sourceId)');
+  expect(renderer).toContain('renderAggregateStreamStatus()');
 });
 test('long Facebook errors cannot push help control off the destination row', () => {
   const css=src('styles.css');
-  expect(css).toMatch(/\.live-target-row \.destination-error-detail\s*\{[^}]*min-width:0/);
+  expect(css).toMatch(/\.live-target-connect \.destination-error-detail\s*\{[^}]*min-width:0/);
   expect(css).toMatch(/\.live-target-row > \.facebook-connection-help\s*\{[^}]*flex:0 0 30px/);
 });

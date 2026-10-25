@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, session, safeStorage, dialog } = require('e
 const { createSettingsStore } = require('./settingsStore');
 const { executableCandidates, probeFirstAvailable, buildRtmpUrl } = require('./ffmpegRuntime');
 const { MultiOutputManager } = require('./multiOutputManager');
-const { openFacebookProducer, closeFacebookProducer, updateFacebookProducer, getActiveSourceId, isActiveProducerSender, readProducerPageKey, hasValidProducerSession } = require('./facebookProducerController');
+const { openFacebookProducer, closeFacebookProducer, updateFacebookProducer, getActiveSourceId, isFacebookReceptionConfirmed, isActiveProducerSender, readProducerPageKey, hasValidProducerSession } = require('./facebookProducerController');
 const { createUpdateService } = require('./updateService');
 const { autoUpdater } = require('electron-updater');
 const { applyRenderingGpuPreference } = require('./windowsGpuPreference');
@@ -280,7 +280,12 @@ app.whenReady().then(() => {
     applyRenderingGpuPreference(preference, {packaged:app.isPackaged,executablePath:process.execPath}));
   ipcMain.handle('stream:facebook:session', (_event, sourceId) => ({ valid: hasValidProducerSession(sourceId) }));
   ipcMain.handle('stream:facebook:open', (_event, mode = 'connect', sourceId = null) => {
-    openFacebookProducer(mainWindow, { mode, sourceId });
+    openFacebookProducer(mainWindow, { mode, sourceId,
+      onIngestionState: (id, state) => {
+        if (mainWindow && !mainWindow.isDestroyed())
+          mainWindow.webContents.send('stream:facebook:ingestion-state', {sourceId:id,state});
+      }
+    });
     const id = getActiveSourceId();
     const actual = outputManager.snapshot().sources.find(source => source.id === id);
     if (actual) updateFacebookProducer({sourceId:id,state:actual.state});
@@ -291,7 +296,7 @@ app.whenReady().then(() => {
     if (!id) return {ok:false,reason:'No Facebook destination selected.'};
     // Reconnect only this RTMPS publisher. Preserve the shared encoder and
     // all other active destinations, and do not publish the Facebook post.
-    return outputManager.reconnectDestination(id);
+    return outputManager.reconnectDestination(id, !isFacebookReceptionConfirmed(id));
   });
   ipcMain.handle('stream:facebook:cancel', async () => {
     const id=getActiveSourceId();
@@ -303,7 +308,7 @@ app.whenReady().then(() => {
     if (!isActiveProducerSender(event.sender)) return {ok:false};
     const sourceId = getActiveSourceId();
     const active = outputManager.snapshot().sources.find(item => item.id === sourceId);
-    if (!sourceId || active?.state === 'live') return {ok:false};
+    if (!sourceId || !active) return {ok:false};
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('stream:facebook:recovery-needed', {
         sourceId, reason: String(reason || 'Facebook has not accepted the connection.').slice(0,200)

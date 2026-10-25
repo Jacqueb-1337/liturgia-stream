@@ -38,6 +38,11 @@ contextBridge.exposeInMainWorld('liturgiaStream', {
     ipcRenderer.on('stream:facebook:recovery-needed', listener);
     return () => ipcRenderer.removeListener('stream:facebook:recovery-needed', listener);
   },
+  onFacebookIngestionState: callback => {
+    const listener = (_event, details) => callback(details);
+    ipcRenderer.on('stream:facebook:ingestion-state', listener);
+    return () => ipcRenderer.removeListener('stream:facebook:ingestion-state', listener);
+  },
   getFacebookProducerSession: (sourceId) => ipcRenderer.invoke('stream:facebook:session', sourceId),
   sendOutputChunk: (data) => ipcRenderer.invoke('stream:output:chunk', data),
   logDiagnostic: (category, details) => ipcRenderer.invoke('stream:diagnostic', category, details),
