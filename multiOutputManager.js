@@ -370,34 +370,44 @@ class MultiOutputManager extends EventEmitter {
     fs.mkdirSync(directory, { recursive:true, mode:0o700 });
     const filename = 'liturgia-encoded-' + new Date().toISOString().replace(/[:.]/g,'-') + '.ts';
     const file = path.join(directory, filename);
-    const output = fs.createWriteStream(file, { flags:'wx', mode:0o600 });
+    // File streams commonly return false from write() when their small
+    // highWaterMark fills. That is normal backpressure, NOT a disk failure.
+    // Never pause the live encoder or reject the diagnostic on that signal.
+    // Instead, buffer a bounded 12-second sample in memory, detach from the
+    // live data events, then asynchronously save the sample to disk.
     this.sampleInProgress = true;
     return new Promise((resolve,reject) => {
+      const chunks = [];
       let bytes = 0, timer = null, settled = false;
       const maxBytes = 24 * 1024 * 1024;
-      function cleanup() {
+      const cleanup = () => {
         child.stdout.removeListener('data', onData);
         child.removeListener('close', onClosed);
-        if (timer) clearTimeout(timer);
-      }
+        if (timer !== null) clearTimeout(timer);
+      };
       const finish = error => {
         if (settled) return;
         settled = true;
         cleanup();
-        output.end(() => {
+        if (error || !bytes) {
           this.sampleInProgress = false;
-          if (error || !bytes) reject(error || new Error('No encoded media was captured.'));
-          else resolve({ path:file, bytes, durationMs:safeDuration, format:'mpegts' });
-        });
+          reject(error || new Error('No encoded media was captured.'));
+          return;
+        }
+        const captured = Buffer.concat(chunks, bytes);
+        // Disk I/O takes place only after the streaming listener is detached.
+        void fs.promises.writeFile(file, captured, { flag:'wx', mode:0o600 })
+          .then(() => resolve({ path:file, bytes, durationMs:safeDuration, format:'mpegts' }))
+          .catch(reject)
+          .finally(() => { this.sampleInProgress = false; });
       };
       const onData = chunk => {
-        if (bytes + chunk.length > maxBytes) return finish(new Error('Diagnostic exceeded the 24 MB safety limit.'));
+        if (bytes + chunk.length > maxBytes)
+          return finish(new Error('Diagnostic exceeded the 24 MB memory limit.'));
         bytes += chunk.length;
-        // Do not pause stdout or the live publishers if the disk is slow.
-        if (!output.write(chunk)) finish(new Error('Local disk could not keep up with diagnostic capture.'));
+        chunks.push(Buffer.from(chunk));
       };
       const onClosed = () => finish(new Error('The shared encoder ended during the diagnostic.'));
-      output.on('error',finish);
       child.stdout.on('data',onData);
       child.once('close',onClosed);
       timer = setTimeout(() => finish(null),safeDuration);

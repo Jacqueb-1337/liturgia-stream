@@ -29,12 +29,16 @@ describe('explicit local-only encoded sample',()=>{
       output:{width:640,height:360,fps:30,videoBitrateKbps:1400,audioBitrateKbps:128,audioSampleRate:48000},
       destinations:[{id:'facebook',name:'Facebook',outputUrl:'rtmps://localhost/rtmp/example'}]});
     const capture=manager.captureEncodedSample(directory,150);
-    const data=Buffer.from('188-byte TS packet diagnostic data');
-    processes[0].stdout.emit('data',data);
+    // Exceeds fs.WriteStream's usual 16 KiB highWaterMark. Previously
+    // output.write() === false was incorrectly treated as a disk failure.
+    const data=Buffer.alloc(512 * 1024,0x47);
+    const chunks=[data.subarray(0,24*1024),data.subarray(24*1024)];
+    for (const chunk of chunks) processes[0].stdout.emit('data',chunk);
     const result=await capture;
     expect(result.bytes).toBe(data.length);
     expect(fs.readFileSync(result.path)).toEqual(data);
-    expect(processes[1].stdin.write).toHaveBeenCalledWith(data);
+    expect(processes[1].stdin.write).toHaveBeenNthCalledWith(1,chunks[0]);
+    expect(processes[1].stdin.write).toHaveBeenNthCalledWith(2,chunks[1]);
     expect(processes[0].kill).not.toHaveBeenCalled();
     expect(processes[1].kill).not.toHaveBeenCalled();
     expect(manager.snapshot().sources).toHaveLength(1);
