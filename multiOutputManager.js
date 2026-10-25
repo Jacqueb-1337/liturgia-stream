@@ -110,8 +110,12 @@ class MultiOutputManager extends EventEmitter {
   // October 2026. Keep that older publishing path for a single Facebook
   // destination so we can verify and recover the known working architecture.
   async startDirectFacebook(config, destination) {
-    const chosen = selectStreamingEncoder(config.runtime, config.output?.encoderPreference);
-    const encoder = config.runtime.supported.find(e => e.id === chosen);
+    // Facebook-only diagnostic: OBS software x264 produced playable video,
+    // while both OBS AMF and Liturgia AMF produced Facebook playback errors.
+    // Isolate the codec implementation without altering keys, RTMPS, or the
+    // encoder preference for any other streaming destination.
+    const encoder = config.runtime.supported.find(e => e.id === 'libx264');
+    if (!encoder) throw new Error('Facebook software H.264 test requires an FFmpeg build with libx264. This FFmpeg runtime does not provide it.');
     const runtime = { ...config.runtime, encoder };
     this.config = {runtime, output:config.output};
     this.stopRequested = false;
@@ -158,7 +162,7 @@ class MultiOutputManager extends EventEmitter {
         this.emitStatus('stopping');
       }
     });
-    this.diagnostic('facebook-direct-mode',{sourceId:destination.id,architecture:'webm-to-ffmpeg-to-rtmps'});
+    this.diagnostic('facebook-direct-mode',{sourceId:destination.id,architecture:'webm-to-ffmpeg-to-rtmps',encoder:'libx264'});
     try {
       await direct.start({runtime,output:config.output,outputUrl:destination.outputUrl});
       return {state:this.state,destinations:[destination.id],mode:'direct'};

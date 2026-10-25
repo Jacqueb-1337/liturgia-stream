@@ -21,7 +21,8 @@ function fakeProcess() {
 const output={width:1920,height:1080,fps:30,videoBitrateKbps:3000,
   audioBitrateKbps:160,audioSampleRate:48000};
 const runtime={available:true,executablePath:'ffmpeg',
-  supported:[{id:'h264_amf',label:'AMD hardware encoder'}],
+  supported:[{id:'h264_amf',label:'AMD hardware encoder'},
+    {id:'libx264',label:'Software H.264'}],
   encoder:{id:'h264_amf',label:'AMD hardware encoder'}};
 const fb={id:'fb',name:'Facebook',platform:'facebook',outputUrl:'rtmps://example.invalid/rtmp/key'};
 const yt={id:'yt',name:'YouTube',platform:'other',outputUrl:'rtmps://example.invalid/youtube/key'};
@@ -41,7 +42,7 @@ test('single Facebook destination uses original one-stage WebM to FFmpeg to FLV 
   expect(args).toContain('flv');
   expect(args).not.toContain('mpegts');
   expect(args.at(-1)).toBe(fb.outputUrl);
-  expect(args).toEqual(buildWebmOutputArgs({...output,encoder:'h264_amf',outputUrl:fb.outputUrl}));
+  expect(args).toEqual(buildWebmOutputArgs({...output,encoder:'libx264',outputUrl:fb.outputUrl}));
   instances[0].emit('spawn');
   expect(statuses.some(s=>s.state==='awaiting-input'&&!s.sourceId)).toBe(true);
   await manager.writeChunk(Buffer.from([0x1a,0x45,0xdf,0xa3,0,0]));
@@ -52,6 +53,39 @@ test('single Facebook destination uses original one-stage WebM to FFmpeg to FLV 
   await manager.stop('fb');
   expect(manager.snapshot().sources).toHaveLength(0);
 });
+test('Facebook-only overrides the selected AMF hardware encoder but other destinations do not',async()=>{
+  const calls=[];
+  const manager=new MultiOutputManager({spawnProcess:(_binary,args)=>{
+    calls.push(args);return fakeProcess();
+  }});
+  const diagnostics=[];
+  manager.on('diagnostic',event=>diagnostics.push(event));
+  await manager.start({runtime,output:{...output,encoderPreference:'h264_amf'},destinations:[fb]});
+  expect(calls).toHaveLength(1);
+  expect(calls[0][calls[0].indexOf('-c:v')+1]).toBe('libx264');
+  expect(calls[0]).toContain('veryfast');
+  expect(diagnostics).toContainEqual(expect.objectContaining({
+    category:'facebook-direct-mode',encoder:'libx264'
+  }));
+  await manager.stop();
+  const otherManager=new MultiOutputManager({spawnProcess:(_binary,args)=>{
+    calls.push(args);return fakeProcess();
+  }});
+  await otherManager.start({runtime,output:{...output,encoderPreference:'h264_amf'},destinations:[yt]});
+  expect(calls[1][calls[1].indexOf('-c:v')+1]).toBe('h264_amf');
+  await otherManager.stop();
+});
+
+test('Facebook-only fails clearly if software H.264 is unavailable, rather than testing AMF again',async()=>{
+  const spawnProcess=jest.fn(()=>fakeProcess());
+  const manager=new MultiOutputManager({spawnProcess});
+  await expect(manager.start({
+    runtime:{...runtime,supported:runtime.supported.filter(e=>e.id!=='libx264')},
+    output,destinations:[fb]
+  })).rejects.toThrow('requires an FFmpeg build with libx264');
+  expect(spawnProcess).not.toHaveBeenCalled();
+});
+
 test('multiple destinations retain shared encoder and independent publisher paths',async()=>{
   const calls=[];
   const manager=new MultiOutputManager({spawnProcess:(_binary,args)=>{
