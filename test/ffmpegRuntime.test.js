@@ -123,6 +123,24 @@ describe('Liturgia Stream FFmpeg runtime', () => {
     ]));
   });
 
+  test('1080p30 H.264 encoders advertise Facebook-compatible Level 4.1', () => {
+    for (const encoder of ['h264_amf', 'h264_nvenc', 'h264_qsv', 'libx264']) {
+      const args = buildWebmOutputArgs({
+        width:1920,height:1080,fps:30,encoder,
+        videoBitrateKbps:3000,audioBitrateKbps:128,outputUrl:'pipe:1'
+      });
+      expect(args[args.indexOf('-level:v')+1]).toBe('4.1');
+    }
+    expect(buildOutputArgs({fps:30,encoder:'libx264',outputUrl:'pipe:1'}))
+      .toEqual(expect.arrayContaining(['-level:v','4.1']));
+  });
+  test('1080p60 uses Level 4.2, while higher resolution retains automatic level', () => {
+    const base={width:1920,height:1080,fps:60,encoder:'h264_amf',outputUrl:'pipe:1'};
+    const highFrameRate=buildWebmOutputArgs(base);
+    expect(highFrameRate[highFrameRate.indexOf('-level:v')+1]).toBe('4.2');
+    expect(buildWebmOutputArgs({...base,width:3840,height:2160})).not.toContain('-level:v');
+  });
+
   test('uses the newly requested 2 Mbps rate when restarting the encoder', () => {
     const args = buildWebmOutputArgs({
       width: 1920, height: 1080, fps: 30,

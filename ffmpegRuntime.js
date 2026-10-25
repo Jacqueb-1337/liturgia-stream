@@ -91,6 +91,15 @@ function buildRtmpUrl(server, streamKey) {
   return value.toString();
 }
 
+function compatibleH264Level(width, height, fps) {
+  // At 1080p/30 Meta's live ingest profile recommends H.264 Level 4.1.
+  // Hardware encoders (including AMF) can silently advertise 4.2 when the
+  // level is left automatic, even though the frame rate is only 30 FPS.
+  if (width <= 1920 && height <= 1080 && fps <= 30) return '4.1';
+  if (width <= 1920 && height <= 1080 && fps <= 60) return '4.2';
+  return null; // Higher resolutions use encoder-specific automatic levels.
+}
+
 function buildOutputArgs(options) {
   const fps = Number(options.fps) || 30;
   const videoBitrate = Number(options.videoBitrateKbps) || 6000;
@@ -116,6 +125,8 @@ function buildOutputArgs(options) {
     '-f', 'flv',
     options.outputUrl
   ];
+  const level = compatibleH264Level(Number(options.width) || 1920, Number(options.height) || 1080, fps);
+  if (level) args.splice(args.indexOf('-pix_fmt'), 0, '-level:v', level);
   if (encoder === 'h264_nvenc') args.splice(6, 0, '-preset', 'p4', '-rc', 'cbr', '-zerolatency', '1');
   else if (encoder === 'h264_qsv') args.splice(6, 0, '-preset', 'medium');
   else if (encoder === 'h264_amf') args.splice(6, 0, '-quality', 'speed', '-rc', 'cbr');
@@ -167,6 +178,8 @@ function buildWebmOutputArgs(options = {}) {
     '-f', 'flv',
     outputUrl
   );
+  const level = compatibleH264Level(width, height, fps);
+  if (level) args.splice(args.indexOf('-pix_fmt'), 0, '-level:v', level);
   return args;
 }
 
