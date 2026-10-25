@@ -63,25 +63,24 @@ afterEach(()=>{
   fs.rmSync(tempDirectory,{recursive:true,force:true});
 });
 
-test('link opens Producer hidden, and repeated clicks reuse the same background session',()=>{
-  const first=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'connect'});
+test('Facebook Producer opens visibly and reuses existing window',()=>{
+  const first=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'manual'});
   controller.updateFacebookProducer({sourceId:'facebook',state:'connecting'});
-  expect(first.isVisible()).toBe(false);
-  expect(first.options.show).toBe(false);
-  expect(controller.openFacebookProducer(null,{sourceId:'facebook',mode:'connect'})).toBe(first);
-  expect(first.isVisible()).toBe(false);
+  expect(first.isVisible()).toBe(true);
+  expect(first.options.show).toBe(true);
+  expect(controller.openFacebookProducer(null,{sourceId:'facebook',mode:'manual'})).toBe(first);
+  expect(first.isVisible()).toBe(true);
   expect(first.loaded).toHaveLength(1);
   expect(first.options.webPreferences.backgroundThrottling).toBe(false);
 });
 
-test('manual Sources action reveals existing session; link returns it to background',()=>{
-  const win=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'connect'});
+test('closing window hides and reopening restores without page reload',()=>{
+  const win=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'manual'});
+  win.close();
+  expect(win.isVisible()).toBe(false);
+  expect(win.isDestroyed()).toBe(false);
   expect(controller.openFacebookProducer(null,{sourceId:'facebook',mode:'manual'})).toBe(win);
   expect(win.isVisible()).toBe(true);
-  controller.updateFacebookProducer({sourceId:'facebook',state:'live'});
-  expect(win.isVisible()).toBe(true);
-  expect(controller.openFacebookProducer(null,{sourceId:'facebook',mode:'connect'})).toBe(win);
-  expect(win.isVisible()).toBe(false);
   expect(win.loaded).toHaveLength(1);
 });
 

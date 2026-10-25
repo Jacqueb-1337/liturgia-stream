@@ -7,7 +7,8 @@ const { EventEmitter } = require('events');
 const { spawn } = require('child_process');
 const { buildWebmOutputArgs, selectStreamingEncoder } = require('./ffmpegRuntime');
 
-const RETRY_MS = [0, 2000, 5000, 10000];
+const PUBLISH_RETRY_MS = 2000; // Every failed destination is retried independently at a fixed interval.
+const ENCODER_RETRY_MS = 2000;
 const EBML_HEADER = 0x1a45dfa3;
 const MAX_PUBLISH_BUFFER = 6 * 1024 * 1024;
 const sanitize = (s) => String(s || '')
@@ -187,7 +188,8 @@ class MultiOutputManager extends EventEmitter {
       }
       if (!this.explicitEncoder && /unknown encoder|no capable devices|error while opening encoder|cannot load/i.test(errorText)
         && this.encoderIndex < this.config.runtime.supported.length - 1) this.encoderIndex++;
-      const wait = RETRY_MS[Math.min(this.encoderRetries++, RETRY_MS.length - 1)];
+      this.encoderRetries++;
+      const wait = ENCODER_RETRY_MS;
       this.emitStatus('reconnecting', { retryInMs: wait, error: errorText || 'Encoder stopped.' });
       this.encoderTimer = this.setTimeoutImpl(() => {
         this.encoderTimer = null;
@@ -294,7 +296,8 @@ class MultiOutputManager extends EventEmitter {
         elapsedMs:Date.now()-openedAt,wasLive:target.state==='live',error:log || target.error || ''});
       target.child = null;
       if (this.stopRequested || !this.targets.has(target.id)) return;
-      const delayMs = RETRY_MS[Math.min(target.retry++, RETRY_MS.length - 1)];
+      target.retry++;
+      const delayMs = PUBLISH_RETRY_MS;
       target.state = 'reconnecting';
       const genericError = log || target.error || 'Destination closed the connection.';
       target.error = failureHint && !genericError.includes(failureHint)

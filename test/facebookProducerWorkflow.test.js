@@ -1,68 +1,53 @@
-const fs = require('fs');
-const path = require('path');
-const src = name => fs.readFileSync(path.join(__dirname,'..',name),'utf8');
+'use strict';
+const fs=require('fs'),path=require('path');
+const src=name=>fs.readFileSync(path.join(__dirname,'..',name),'utf8');
 
-test('Facebook link always exists and launches a hidden Producer session', () => {
-  const renderer = src('renderer.js');
-  const controller = src('facebookProducerController.js');
-  expect(renderer).toContain('if (!isFacebookDestination(item)) return null;');
-  expect(renderer).not.toContain('if (!needsHelp) return null;');
-  expect(renderer).toContain("const mode = 'connect'");
-  expect(controller).toContain('show:!automationEnabled');
-  expect(controller).toContain('if (automationEnabled) {');
-  expect(controller).toContain('popup.hide()');
+test('Facebook Producer is manual, visible, and retained headlessly when closed',()=>{
+  const main=src('main.js'), controller=src('facebookProducerController.js');
+  expect(main).toContain("'stream:facebook:open'");
+  expect(controller).toContain('show:true');
+  expect(controller).toContain('backgroundThrottling:false');
+  expect(controller).toContain("win.on('close', event =>");
+  expect(controller).toContain('win.hide();');
+  expect(main).not.toContain("'stream:facebook:request-recovery'");
+  expect(src('index.html')).not.toContain('facebook-recovery-dialog');
 });
-test('manual Producer is a compact per-Facebook action in Stream Setup, not a separate tab', () => {
-  const html = src('index.html');
-  const renderer = src('renderer.js');
-  const controller = src('facebookProducerController.js');
-  expect(html).not.toContain('data-page="sources"');
-  expect(html).toContain('id="page-stream"');
-  expect(renderer).toContain("className = 'facebook-producer-settings'");
-  expect(renderer).toContain("openFacebookProducer('manual', item.id)");
-  expect(controller).toContain("activeMode = options.mode === 'manual'");
-  expect(controller).toContain('automationEnabled = activeMode !==');
-});
-test('Producer automation never renders an overlay or clicks the public Go Live button', () => {
-  const guide = src('facebookProducerGuide.js');
-  expect(guide).not.toContain('liturgia-assistant');
+test('small Producer conveniences do not publish or navigate Facebook',()=>{
+  const guide=src('facebookProducerGuide.js');
+  expect(guide).toContain("software.click()");
+  expect(guide).toContain('persistentKeyStatus()');
+  expect(guide).toContain('liturgia-key-pulse');
+  expect(guide).toContain("copy.setAttribute('aria-label','Use this key')");
+  expect(guide).not.toContain('requestRecovery');
   expect(guide).not.toContain('scrollIntoView');
   expect(guide).not.toMatch(/publish\.click\(/);
-  expect(guide).toContain('requestRecovery(');
-  expect(guide).toContain('if (!enabled || connected');
 });
-test('recovery UI belongs to the Liturgia renderer, not Facebook', () => {
-  const main = src('main.js');
-  const html = src('index.html');
-  const renderer = src('renderer.js');
-  expect(main).toContain("'stream:facebook:request-recovery'");
-  expect(main).toContain("isActiveProducerSender(event.sender)");
-  expect(html).toContain('facebook-recovery-dialog');
-  expect(html).toContain('facebook-recovery-page');
-  expect(html).toContain('facebook-recovery-pasted');
-  expect(html).toContain('facebook-recovery-cancel');
-  expect(renderer).toContain('onFacebookRecoveryNeeded');
-  expect(renderer).toContain('recoverFacebookPageKey(id)');
-  expect(renderer).toContain('recoverFacebookPastedKey(id, facebookRecoveryUi.key.value)');
+test('Use this key saves encrypted key and only replaces Facebook output',()=>{
+  const main=src('main.js');
+  const code=main.slice(main.indexOf("ipcMain.handle('stream:facebook:use-page-key'"),main.indexOf("ipcMain.handle('stream:facebook:open'"));
+  expect(code).toContain('isActiveProducerSender(event.sender)');
+  expect(code).toContain('readProducerPageKey(id)');
+  expect(code).toContain('settingsStore.saveDestination');
+  expect(code).toContain('outputManager.replaceDestination');
+  expect(code).not.toContain('outputManager.stop(');
+  expect(code).not.toContain('console.log(key)');
 });
-test('stream key recovery keeps shared encoder and does not log key', () => {
-  const main = src('main.js');
-  const handler = main.slice(main.indexOf('async function recoverFacebookKey('),main.indexOf("ipcMain.handle('stream:encoder:info'"));
-  expect(handler).toContain('settingsStore.saveDestination');
-  expect(handler).toContain('outputManager.replaceDestination(sourceId, url)');
-  expect(handler).not.toContain('outputManager.stop(');
-  expect(handler).not.toContain('console.log(key)');
+test('per-destination retry uses fixed two second delay',()=>{
+  const multi=src('multiOutputManager.js');
+  expect(multi).toContain('const PUBLISH_RETRY_MS = 2000');
+  expect(multi).toContain('const delayMs = PUBLISH_RETRY_MS');
 });
-test('stream status button refreshes backend state and respects the clicked action', () => {
-  const renderer = src('renderer.js');
+test('live controls remain synchronized and click through to destination',()=>{
+  const renderer=src('renderer.js');
   expect(renderer).toContain('const clickedToStop');
   expect(renderer).toContain('if (clickedToStop !== (activeIds.size > 0)) return;');
   expect(renderer).toContain("goLiveButton.textContent = anyActive ? 'Stop all outputs'");
-  expect(renderer).toContain('closeFacebookRecovery(status.sourceId)');
   expect(renderer).toContain('renderAggregateStreamStatus()');
+  expect(renderer).toContain("action.className = 'live-target-connect'");
 });
-test('long Facebook errors cannot push help control off the destination row', () => {
-  const css=src('styles.css');
-  expect(css).toMatch(/\.live-target-connect \.destination-error-detail\s*\{[^}]*min-width:0/);
-  expect(css).toMatch(/\.live-target-row > \.facebook-connection-help\s*\{[^}]*flex:0 0 30px/);
+test('no separate Sources tab or Producer recovery popup',()=>{
+  const html=src('index.html');
+  expect(html).not.toContain('data-page="sources"');
+  expect(html).not.toContain('facebook-recovery-dialog');
+  expect(html).toContain('id="page-stream"');
 });

@@ -30,20 +30,11 @@ contextBridge.exposeInMainWorld('liturgiaStream', {
   saveQuality: (output) => ipcRenderer.invoke('stream:quality:save', output),
   applyRenderingGpuPreference: (preference) => ipcRenderer.invoke('stream:rendering-gpu:apply', preference),
   openFacebookProducer: (mode, sourceId) => ipcRenderer.invoke('stream:facebook:open', mode, sourceId),
-  recoverFacebookPageKey: (sourceId) => ipcRenderer.invoke('stream:facebook:recover-page', sourceId),
-  recoverFacebookPastedKey: (sourceId, key) => ipcRenderer.invoke('stream:facebook:recover-pasted', sourceId, key),
-  cancelFacebookConnection: () => ipcRenderer.invoke('stream:facebook:cancel'),
-  onFacebookRecoveryNeeded: (callback) => {
-    const listener = (_event, details) => callback(details);
-    ipcRenderer.on('stream:facebook:recovery-needed', listener);
-    return () => ipcRenderer.removeListener('stream:facebook:recovery-needed', listener);
-  },
   onFacebookIngestionState: callback => {
     const listener = (_event, details) => callback(details);
     ipcRenderer.on('stream:facebook:ingestion-state', listener);
     return () => ipcRenderer.removeListener('stream:facebook:ingestion-state', listener);
   },
-  getFacebookProducerSession: (sourceId) => ipcRenderer.invoke('stream:facebook:session', sourceId),
   sendOutputChunk: (data) => ipcRenderer.invoke('stream:output:chunk', data),
   logDiagnostic: (category, details) => ipcRenderer.invoke('stream:diagnostic', category, details),
   onDiagnostic: (callback) => {
@@ -52,11 +43,6 @@ contextBridge.exposeInMainWorld('liturgiaStream', {
     return () => ipcRenderer.removeListener('stream:diagnostics', listener);
   },
   stopOutput: (id) => ipcRenderer.invoke('stream:output:stop', id),
-  onFacebookHelp: (callback) => {
-    const listener = (_event, id) => callback(id);
-    ipcRenderer.on('stream:facebook:help', listener);
-    return () => ipcRenderer.removeListener('stream:facebook:help', listener);
-  },
   onOutputStatus: (callback) => {
     const listener = (_event, status) => callback(status);
     ipcRenderer.on('stream:output:status', listener);

@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, session, safeStorage, dialog } = require('e
 const { createSettingsStore } = require('./settingsStore');
 const { executableCandidates, probeFirstAvailable, buildRtmpUrl } = require('./ffmpegRuntime');
 const { MultiOutputManager } = require('./multiOutputManager');
-const { openFacebookProducer, closeFacebookProducer, updateFacebookProducer, getActiveSourceId, isFacebookReceptionConfirmed, isActiveProducerSender, readProducerPageKey, hasValidProducerSession } = require('./facebookProducerController');
+const { openFacebookProducer, closeFacebookProducer, updateFacebookProducer, getActiveSourceId, isActiveProducerSender, readProducerPageKey, hasValidProducerSession } = require('./facebookProducerController');
 const { createUpdateService } = require('./updateService');
 const { autoUpdater } = require('electron-updater');
 const { applyRenderingGpuPreference } = require('./windowsGpuPreference');
@@ -237,16 +237,6 @@ app.whenReady().then(() => {
   outputManager.on('status', (status) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('stream:output:status', status);
     updateFacebookProducer(status);
-    if (status.state === 'reconnecting' && status.sourceId &&
-        /facebook\.com/i.test(targetServerById.get(status.sourceId) || '') &&
-        /error opening output|io error|end of file|closed|rejected|failed/i.test(status.error || '')) {
-      const last = facebookPromptedAt.get(status.sourceId) || 0;
-      if (Date.now() - last > 10 * 60 * 1000) {
-        facebookPromptedAt.set(status.sourceId, Date.now());
-        // Never open Producer automatically; the renderer displays a user-activated link.
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('stream:facebook:help', status.sourceId);
-      }
-    }
   });
   ipcMain.handle('stream:config:get', () => settingsStore.load());
   ipcMain.handle('stream:output:start', async (_event, ids = null) => {
@@ -264,12 +254,22 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('stream:output:chunk', (_event, data) => outputManager.writeChunk(data));
   ipcMain.handle('stream:output:stop', async (_event, id = null) => {
+    // Disconnecting RTMP never destroys the separately retained Producer page.
     await outputManager.stop(id);
-    // Explicit user stop ends the corresponding hidden Producer session.
-    if (id === null || id === getActiveSourceId()) closeFacebookProducer(id);
   });
   ipcMain.handle('stream:output:status:get', () => outputManager.snapshot());
-  ipcMain.handle('stream:destination:save', (_event, item) => settingsStore.saveDestination(item));
+  ipcMain.handle('stream:destination:save', async (_event, item) => {
+    const saved=await settingsStore.saveDestination(item);
+    if (outputManager.snapshot().sources.some(source=>source.id===saved.id) &&
+        (String(item.streamKey || '').trim() || String(item.server || '').trim())) {
+      const [credentials]=await settingsStore.getDestinationCredentialsByIds([saved.id]);
+      const result=await outputManager.replaceDestination(saved.id,
+        buildRtmpUrl(credentials.server,credentials.streamKey));
+      if (!result.ok) throw new Error('Destination saved, but reconnect failed: '+result.reason);
+      return {...saved,reconnecting:true};
+    }
+    return saved;
+  });
   ipcMain.handle('stream:destination:delete', async (_event, id) => {
     await outputManager.stop(id);
     closeFacebookProducer(id);
@@ -279,72 +279,33 @@ app.whenReady().then(() => {
   ipcMain.handle('stream:rendering-gpu:apply', (_event, preference) =>
     applyRenderingGpuPreference(preference, {packaged:app.isPackaged,executablePath:process.execPath}));
   ipcMain.handle('stream:facebook:session', (_event, sourceId) => ({ valid: hasValidProducerSession(sourceId) }));
-  ipcMain.handle('stream:facebook:open', (_event, mode = 'connect', sourceId = null) => {
-    openFacebookProducer(mainWindow, { mode, sourceId,
-      onIngestionState: (id, state) => {
+  ipcMain.handle('stream:facebook:use-page-key', async event => {
+    if (!isActiveProducerSender(event.sender))
+      throw new Error('The key action must come from the active Facebook Producer.');
+    const id=getActiveSourceId();
+    const existing=(await settingsStore.load()).destinations.find(d=>d.id===id);
+    if (!existing || !/facebook\.com/i.test(existing.server))
+      throw new Error('No matching Facebook destination was found in Stream Setup.');
+    const key=await readProducerPageKey(id);
+    const outputUrl=buildRtmpUrl(existing.server,key);
+    await settingsStore.saveDestination({id,name:existing.name,server:existing.server,streamKey:key});
+    if (outputManager.snapshot().sources.some(source=>source.id===id)) {
+      const result=await outputManager.replaceDestination(id,outputUrl);
+      if (!result.ok) throw new Error(result.reason || 'Could not restart Facebook output.');
+    }
+    if (mainWindow && !mainWindow.isDestroyed())
+      mainWindow.webContents.send('stream:facebook:key-updated',{sourceId:id});
+    return {ok:true};
+  });
+  ipcMain.handle('stream:facebook:open', (_event, _mode, sourceId = null) => {
+    openFacebookProducer(mainWindow, {
+      sourceId,
+      onIngestionState: (id,state) => {
         if (mainWindow && !mainWindow.isDestroyed())
           mainWindow.webContents.send('stream:facebook:ingestion-state', {sourceId:id,state});
       }
     });
-    const id = getActiveSourceId();
-    const actual = outputManager.snapshot().sources.find(source => source.id === id);
-    if (actual) updateFacebookProducer({sourceId:id,state:actual.state});
     return true;
-  });
-  ipcMain.handle('stream:facebook:software-selected', () => {
-    const id = getActiveSourceId();
-    if (!id) return {ok:false,reason:'No Facebook destination selected.'};
-    // Reconnect only this RTMPS publisher. Preserve the shared encoder and
-    // all other active destinations, and do not publish the Facebook post.
-    return outputManager.reconnectDestination(id, !isFacebookReceptionConfirmed(id));
-  });
-  ipcMain.handle('stream:facebook:cancel', async () => {
-    const id=getActiveSourceId();
-    if (id) await outputManager.stop(id);
-    closeFacebookProducer(id);
-    return true;
-  });
-  ipcMain.handle('stream:facebook:request-recovery', (event, reason) => {
-    if (!isActiveProducerSender(event.sender)) return {ok:false};
-    const sourceId = getActiveSourceId();
-    const active = outputManager.snapshot().sources.find(item => item.id === sourceId);
-    if (!sourceId || !active) return {ok:false};
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('stream:facebook:recovery-needed', {
-        sourceId, reason: String(reason || 'Facebook has not accepted the connection.').slice(0,200)
-      });
-    }
-    return {ok:true};
-  });
-  async function recoverFacebookKey(sourceId, suppliedKey) {
-    if (!sourceId || sourceId !== getActiveSourceId())
-      throw new Error('The Facebook Producer session is no longer linked to this destination.');
-    const key = String(suppliedKey || '').trim();
-    if (key.length < 12 || key.length > 1024 || /\s/.test(key) || /^https?:/i.test(key))
-      throw new Error('The stream key appears invalid. Check the key from Facebook Producer.');
-    const config = await settingsStore.load();
-    const dest = config.destinations.find(d => d.id === sourceId);
-    if (!dest) throw new Error('Facebook destination was not found.');
-    const url = buildRtmpUrl(dest.server, key);
-    // Restart only the Facebook RTMP publisher. Never stop the shared encoder
-    // or the MediaRecorder while recovering a key.
-    const active = outputManager.snapshot().sources.some(source => source.id === sourceId);
-    if (!active && ['idle','stopped'].includes(outputManager.state))
-      throw new Error('Connect the Facebook destination before recovering its key.');
-    await settingsStore.saveDestination({ id:sourceId, name:dest.name, server:dest.server, streamKey:key });
-    if (active) {
-      const result = await outputManager.replaceDestination(sourceId, url);
-      if (!result.ok) throw new Error(result.reason || 'Could not restart Facebook output.');
-    } else {
-      const runtime = await getEncoderInfo();
-      await outputManager.start({runtime,output:config.output,destinations:[{id:sourceId,name:dest.name,outputUrl:url}]});
-    }
-    return {ok:true,state:'connecting'};
-  }
-  ipcMain.handle('stream:facebook:recover-pasted', (_event, id, key) => recoverFacebookKey(id,key));
-  ipcMain.handle('stream:facebook:recover-page', async (_event, id) => {
-    const key = await readProducerPageKey(id);
-    return recoverFacebookKey(id,key);
   });
   ipcMain.handle('stream:encoder:info', async () => {
     const info = await getEncoderInfo();

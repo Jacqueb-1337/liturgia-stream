@@ -69,7 +69,6 @@
             <p class="eyebrow">STREAM STATUS</p>
             <div class="offline-state" id="stream-status"><span class="large-dot"></span><span id="stream-status-label">Not streaming</span></div>
             <button class="button primary wide" id="go-live">Connect &amp; Start All</button>
-            <button class="button secondary wide" id="facebook-publish-guide" type="button" hidden>Go Live on Facebook</button>
             <button class="button secondary wide" id="apply-scene-live" hidden>Go Live with Changes</button>
             <div id="live-target-statuses" class="live-target-statuses"></div>
             <p class="helper" id="stream-status-detail">Choose a destination and devices, then go live.</p>
@@ -247,18 +246,6 @@
         <button type="submit" class="button primary" id="save-destination">Save destination</button>
       </div>
     </form>
-  </dialog>
-  <dialog id="facebook-recovery-dialog" class="facebook-recovery-dialog" aria-labelledby="facebook-recovery-title">
-    <h2 id="facebook-recovery-title">Facebook connection needs attention</h2>
-    <p id="facebook-recovery-message" class="helper">Facebook has not confirmed the video connection. Choose a stream key to retry.</p>
-    <p id="facebook-recovery-status" role="status" class="helper"></p>
-    <label for="facebook-recovery-key">Paste a stream key</label>
-    <input id="facebook-recovery-key" type="password" autocomplete="off" placeholder="Paste the current Facebook stream key">
-    <div class="facebook-recovery-actions">
-      <button id="facebook-recovery-page" class="button primary" type="button">Use key from this page</button>
-      <button id="facebook-recovery-pasted" class="button primary" type="button">Use pasted key</button>
-      <button id="facebook-recovery-cancel" class="button secondary" type="button">Cancel Facebook connection</button>
-    </div>
   </dialog>
   <dialog id="action-confirm" class="action-confirm" aria-labelledby="action-confirm-message">
     <p id="action-confirm-message"></p>

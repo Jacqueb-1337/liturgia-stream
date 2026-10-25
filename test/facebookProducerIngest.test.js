@@ -1,42 +1,30 @@
 'use strict';
-const { inspectProducerReception } = require('../facebookProducerIngest');
-
-describe('Producer confirmation is independent of FFmpeg frames', () => {
-  afterEach(() => { delete global.document; });
-  function page(text, videoReady = true) {
-    global.document = {
-      body: {innerText:text},
-      querySelectorAll: () => [{ videoWidth:videoReady?640:0, videoHeight:360, readyState:videoReady?4:0 }]
-    };
+const fs=require('fs'),path=require('path');
+const {inspectProducerReception}=require('../facebookProducerIngest');
+const html=fs.readFileSync(path.join(__dirname,'../renderer.js'),'utf8');
+describe('Producer read-only DOM statuses',()=>{
+  afterEach(()=>{delete global.document;});
+  const simulate=(text,opts={})=>{
+    const controls=opts.endLive?[{getAttribute:key=>key==='aria-label'?'End live video':null,innerText:'End live video'}]:[];
+    global.document={body:{innerText:text},querySelectorAll:selector=>
+      selector==='button,[role="button"]'?controls:
+      selector==='video'?[{videoWidth:opts.preview?640:0,videoHeight:360,readyState:opts.preview?4:0,error:null}]:[]};
     return inspectProducerReception();
-  }
-  test('a preview without a Meta reception statement is not confirmation', () => {
-    expect(page('Streaming software setup')).toBe('unknown');
-  });
-  test('Meta still requesting streaming software overrides a video element', () => {
-    expect(page('Connect streaming software to go live. Receiving video',true)).toBe('awaiting');
-  });
-  test('Meta reception plus decoded video preview confirms ingestion', () => {
-    expect(page('Facebook is receiving video',true)).toBe('confirmed');
-  });
-  test('reception text alone without decoded preview is unverified', () => {
-    expect(page('Facebook is receiving video',false)).toBe('unknown');
+  };
+  test('FFmpeg frames or thumbnail alone cannot establish Meta reception',()=>expect(simulate('Streaming software setup',{preview:true})).toBe('unknown'));
+  test('Facebook asks to connect streaming software',()=>expect(simulate('Connect streaming software to go live')).toBe('awaiting'));
+  test('Facebook receiving video and a decodable preview',()=>expect(simulate('Facebook is receiving video',{preview:true})).toBe('receiving'));
+  test('End live video aria-label means publicly live',()=>expect(simulate('Now that you are live',{endLive:true})).toBe('broadcasting'));
+  test('public broadcast with player failure retains BOTH states',()=>{
+    expect(simulate("Sorry, we're having trouble playing this video.",{endLive:true})).toBe('broadcasting-preview-error');
   });
 });
-test('Live destination main action is independent of always-visible link button', () => {
-  const fs = require('fs'), path = require('path');
-  const renderer=fs.readFileSync(path.join(__dirname,'../renderer.js'),'utf8');
-  expect(renderer).toContain("action.className = 'live-target-connect'");
-  expect(renderer).toContain("action.addEventListener('click', () => { void toggleDestination(d.id); })");
-  expect(renderer).toContain('line.append(action)');
-  expect(renderer).toContain('if (fbHelp) line.append(fbHelp)');
+test('Source cards open Producer manually and do not start publishing on click',()=>{
+  expect(html).toContain('openManualFacebookProducer');
+  expect(html).toContain('if (isFacebookDestination(d)) void openManualFacebookProducer(d)');
 });
-test('FFmpeg transport progress alone must not close Facebook key recovery', () => {
-  const fs = require('fs'), path = require('path');
-  const src=name=>fs.readFileSync(path.join(__dirname,'..',name),'utf8');
-  expect(src('facebookProducerController.js')).toContain("isConnected = ingestionState === 'confirmed'");
-  expect(src('renderer.js')).toContain("facebookIngestionStates.get(status.sourceId) === 'confirmed'");
-  expect(src('main.js')).toContain('stream:facebook:ingestion-state');
-  expect(src('main.js')).toContain('reconnectDestination(id, !isFacebookReceptionConfirmed(id))');
-  expect(src('preload.js')).toContain('onFacebookIngestionState');
+test('Facebook statuses show transport, Meta reception, and playback errors separately',()=>{
+  expect(html).toContain("if (meta === 'broadcasting-preview-error') return 'Live · Playback error'");
+  expect(html).toContain("if (meta === 'awaiting') return 'Sending data · Facebook waiting'");
+  expect(html).toContain('streamStatusLabel.textContent');
 });
