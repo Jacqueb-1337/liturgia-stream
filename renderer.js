@@ -1620,7 +1620,18 @@ async function stopOutputRecorder() {
   cleanupOutputCapture();
 }
 
+// Recorder startup is single-flight. Both explicit Connect and FFmpeg's
+// ready event may request it, but only one MediaRecorder should ever be made.
+let recorderStartPromise = null;
 async function startOutputRecorder() {
+  if (outputMediaRecorder?.state === 'recording') return;
+  if (recorderStartPromise) return recorderStartPromise;
+  const attempt = startOutputRecorderInner();
+  recorderStartPromise = attempt;
+  try { await attempt; }
+  finally { if (recorderStartPromise === attempt) recorderStartPromise = null; }
+}
+async function startOutputRecorderInner() {
   if (outputMediaRecorder && outputMediaRecorder.state === 'recording') return;
   const scene = liveSceneSnapshot || currentScene();
   if (!scene) throw new Error('Choose a scene before going live.');
@@ -1670,7 +1681,12 @@ async function startOutputRecorder() {
     audioBitsPerSecond: currentOutputConfig.audioBitrateKbps * 1000
   });
   outputMediaRecorder = recorder;
-  const pipelineLog = (event, details={}) => console.log('[Stream media]', new Date().toISOString(), event, details);
+  const pipelineLog = (event, details={}) => {
+    console.log('[Stream media]', new Date().toISOString(), event, details);
+    // Main-process logs remain visible even when the renderer's DevTools are
+    // not open. Only nonsecret counters and track status are reported.
+    void window.liturgiaStream.logDiagnostic('media-' + event, details).catch(()=>{});
+  };
   pipelineLog('recorder-starting',{mimeType,canvasWidth:liveProgramCanvas.width,canvasHeight:liveProgramCanvas.height,tracks:outputComposedStream.getTracks().map(t=>({kind:t.kind,enabled:t.enabled,readyState:t.readyState,muted:t.muted})),fps:currentOutputConfig.fps});
   let rawChunks=0, rawBytes=0, lastMediaLog=0;
   let acceptedEncoderChunks = 0;
@@ -1725,6 +1741,7 @@ async function startOutputRecorder() {
     streamStatusDetail.textContent = event.error?.message || 'The local video input stopped.';
   };
   recorder.start(100);
+  pipelineLog('recorder-started',{state:recorder.state,mimeType});
 }
 
 
@@ -1827,6 +1844,9 @@ async function toggleDestination(id) {
     destinationStates.set(id, 'connecting');
     renderDestinationCards();
     await window.liturgiaStream.startOutput([id]);
+    // Never depend solely on an Electron child-process 'spawn' event for
+    // recorder startup: it can arrive before the renderer is ready or be lost.
+    if (outputActive && !userStoppingOutput) await startOutputRecorder();
   } catch (error) {
     destinationStates.set(id, 'offline');
     if (![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
@@ -1979,6 +1999,7 @@ async function startLiveStream(config) {
   streamStatusDetail.textContent = 'Connecting to your streaming destination…';
   try {
     await window.liturgiaStream.startOutput();
+    if (outputActive && !userStoppingOutput) await startOutputRecorder();
   } catch (error) {
     outputActive = false;
     renderLiveDestinations();
@@ -2054,6 +2075,7 @@ goLiveButton.addEventListener('click', async () => {
     for (const id of ids) destinationStates.set(id, 'connecting');
     renderDestinationCards();
     await window.liturgiaStream.startOutput(ids);
+    if (outputActive && !userStoppingOutput) await startOutputRecorder();
     renderLiveDestinations();
   } catch (error) {
     streamStatusDetail.textContent = error.message;

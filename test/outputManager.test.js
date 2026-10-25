@@ -90,6 +90,21 @@ describe('Liturgia Stream output manager', () => {
     await manager.stop();
   });
 
+  test('zero-frame FFmpeg progress does not reissue awaiting-input repeatedly', async () => {
+    const child = makeChild();
+    const manager = new StreamOutputManager({spawnProcess:()=>child});
+    const states=[];
+    manager.on('status',status=>states.push(status.state));
+    await manager.start(createConfig());
+    child.emit('spawn');
+    child.stderr.emit('data', Buffer.from('frame=0\nfps=0\nprogress=continue\n'));
+    child.stderr.emit('data', Buffer.from('frame=0\nfps=0\nprogress=continue\n'));
+    expect(states.filter(state=>state==='awaiting-input')).toHaveLength(1);
+    child.stderr.emit('data', Buffer.from('frame=10\nfps=30\nprogress=continue\n'));
+    expect(states.at(-1)).toBe('live');
+    await manager.stop();
+  });
+
   test('retries after connection loss using the requested first delay', async () => {
     const firstChild = makeChild();
     const secondChild = makeChild();

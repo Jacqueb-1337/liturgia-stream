@@ -131,8 +131,10 @@ class StreamOutputManager extends EventEmitter {
       else if (key === 'progress' && value !== 'continue') update.progress = value;
     }
     if (Object.keys(update).length) {
-      if (update.frame > 0) update.state = 'live';
-      this.publish(update.state || this.state, update);
+      // FFmpeg emits a zero-frame progress report every second while it waits
+      // for input. Re-publishing 'awaiting-input' here repeatedly retriggers
+      // renderer recorder setup and obscures the actual input failure.
+      if (Number(update.frame) > 0) this.publish('live', update);
     }
   }
 
