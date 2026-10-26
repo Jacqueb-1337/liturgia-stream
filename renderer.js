@@ -1885,6 +1885,31 @@ async function chooseFacebookStreamDestinations(config, ids, running = null) {
   return ids;
 }
 
+let backgroundProducerOfferPending = false;
+async function offerBackgroundFacebookProducer(ids) {
+  const facebookIds = ids.filter(id => isFacebookDestination(destinations.find(d => d.id === id)));
+  if (backgroundProducerOfferPending || !facebookIds.length) return;
+  backgroundProducerOfferPending = true;
+  try {
+    for (const id of facebookIds) {
+      const active = async () => (await window.liturgiaStream.getOutputStatus())
+        .sources?.some(source => source.id === id && source.state !== 'stopped');
+      if (!await active()) continue;
+      if ((await window.liturgiaStream.getFacebookProducerSession(id)).exists) continue;
+      const approved = await confirmAction(
+        'Facebook is selected, but its Live Producer is not open. Open Producer in the background and attempt to connect? Liturgia will select Streaming software. You may still need to provide the stream key or press Facebook Go Live. This will not publish publicly.',
+        'Connect Facebook in background'
+      );
+      if (!approved || !await active()) continue;
+      if ((await window.liturgiaStream.getFacebookProducerSession(id)).exists) continue;
+      await window.liturgiaStream.openFacebookProducer('headless', id);
+      streamStatusDetail.textContent = 'Facebook Producer opened in the background. Liturgia is attempting setup. Open Producer if further action is needed.';
+    }
+  } catch (error) {
+    streamStatusDetail.textContent = 'Facebook Producer background setup failed: ' + error.message;
+  } finally { backgroundProducerOfferPending = false; }
+}
+
 async function toggleDestination(id) {
   const item = destinations.find(d => d.id === id);
   if (!item) return;
@@ -1907,6 +1932,7 @@ async function toggleDestination(id) {
     // Never depend solely on an Electron child-process 'spawn' event for
     // recorder startup: it can arrive before the renderer is ready or be lost.
     if (outputActive && !userStoppingOutput) await startOutputRecorder();
+    await offerBackgroundFacebookProducer([id]);
   } catch (error) {
     destinationStates.set(id, 'offline');
     if (![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
@@ -2076,6 +2102,7 @@ async function startLiveStream(config) {
   try {
     await window.liturgiaStream.startOutput(ids);
     if (outputActive && !userStoppingOutput) await startOutputRecorder();
+    await offerBackgroundFacebookProducer(ids);
   } catch (error) {
     outputActive = false;
     renderLiveDestinations();
@@ -2160,6 +2187,7 @@ goLiveButton.addEventListener('click', async () => {
     renderDestinationCards();
     await window.liturgiaStream.startOutput(ids);
     if (outputActive && !userStoppingOutput) await startOutputRecorder();
+    await offerBackgroundFacebookProducer(ids);
     renderLiveDestinations();
   } catch (error) {
     streamStatusDetail.textContent = error.message;

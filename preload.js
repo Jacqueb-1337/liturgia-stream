@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('liturgiaStream', {
   saveQuality: (output) => ipcRenderer.invoke('stream:quality:save', output),
   applyRenderingGpuPreference: (preference) => ipcRenderer.invoke('stream:rendering-gpu:apply', preference),
   openFacebookProducer: (mode, sourceId) => ipcRenderer.invoke('stream:facebook:open', mode, sourceId),
+  getFacebookProducerSession: (sourceId) => ipcRenderer.invoke('stream:facebook:session', sourceId),
   onFacebookRecovery: callback => {
     const listener = (_event, details) => callback(details);
     ipcRenderer.on('stream:facebook:recovery', listener);

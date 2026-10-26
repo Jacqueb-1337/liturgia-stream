@@ -30,9 +30,14 @@ function restoreProducerHome(win) {
 // Only keep the currently loaded page for the life of this Electron window.
 // Old broadcast URLs can expire or be deleted, so never persist/reload them
 // across application launches. The isolated Facebook partition retains login.
+function hasProducerWindow(sourceId) {
+  // Window existence is intentionally independent of its URL and visibility.
+  // A hidden Producer navigating through Facebook login is still an active
+  // session, and must not cause another background window or repeated prompt.
+  return Boolean(sourceId && sourceId === activeSourceId && popup && !popup.isDestroyed());
+}
 function hasValidProducerSession(sourceId) {
-  return !!sourceId && sourceId === activeSourceId && popup &&
-    !popup.isDestroyed() && isProducerUrl(popup.webContents.getURL());
+  return hasProducerWindow(sourceId) && isProducerUrl(popup.webContents.getURL());
 }
 function emitReception(state) {
   if (!['unknown','awaiting','receiving','broadcasting','broadcasting-preview-error','preview-error'].includes(state) ||
@@ -131,17 +136,17 @@ function openFacebookProducer(mainWindow, options = {}) {
   if (popup && !popup.isDestroyed() && requestedSourceId !== activeSourceId)
     closeFacebookProducer();
   activeSourceId = requestedSourceId;
+  const headless = options.mode === 'headless';
   if (typeof options.onIngestionState === 'function') onReceptionState = options.onIngestionState;
   if (popup && !popup.isDestroyed()) {
     if (!isAllowedProducerNavigation(popup.webContents.getURL())) restoreProducerHome(popup);
-    popup.show();
-    popup.focus();
+    if (!headless) { popup.show(); popup.focus(); }
     inspectProducer();
     return popup;
   }
   receptionState = 'unknown';
   const win = new BrowserWindow({
-    show:true, width:1100, height:850, minWidth:780, minHeight:580,
+    show:!headless, width:1100, height:850, minWidth:780, minHeight:580,
     title:'Facebook Live Producer', backgroundColor:'#111b25', autoHideMenuBar:true,
     webPreferences:{
       partition:'persist:liturgia-facebook', contextIsolation:true, sandbox:true,
@@ -221,5 +226,5 @@ function openFacebookProducer(mainWindow, options = {}) {
 module.exports = {
   openFacebookProducer, closeFacebookProducer, updateFacebookProducer,
   getActiveSourceId, isActiveProducerSender, readProducerPageKey,
-  hasValidProducerSession, isProducerUrl
+  hasProducerWindow, hasValidProducerSession, isProducerUrl
 };

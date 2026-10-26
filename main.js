@@ -4,7 +4,7 @@ const { executableCandidates, probeFirstAvailable, buildRtmpUrl } = require('./f
 const { MultiOutputManager } = require('./multiOutputManager');
 const { createFacebookProducerRecovery } = require('./facebookProducerRecovery');
 const { analyzeEncodedSample } = require('./mediaSampleAnalyzer');
-const { openFacebookProducer, closeFacebookProducer, updateFacebookProducer, getActiveSourceId, isActiveProducerSender, readProducerPageKey, hasValidProducerSession } = require('./facebookProducerController');
+const { openFacebookProducer, closeFacebookProducer, updateFacebookProducer, getActiveSourceId, isActiveProducerSender, readProducerPageKey, hasProducerWindow, hasValidProducerSession } = require('./facebookProducerController');
 const { createUpdateService } = require('./updateService');
 const { autoUpdater } = require('electron-updater');
 const { applyRenderingGpuPreference } = require('./windowsGpuPreference');
@@ -306,7 +306,10 @@ app.whenReady().then(() => {
   ipcMain.handle('stream:quality:save', (_event, output) => settingsStore.saveOutput(output));
   ipcMain.handle('stream:rendering-gpu:apply', (_event, preference) =>
     applyRenderingGpuPreference(preference, {packaged:app.isPackaged,executablePath:process.execPath}));
-  ipcMain.handle('stream:facebook:session', (_event, sourceId) => ({ valid: hasValidProducerSession(sourceId) }));
+  ipcMain.handle('stream:facebook:session', (_event, sourceId) => ({
+    exists: hasProducerWindow(sourceId),
+    valid: hasValidProducerSession(sourceId)
+  }));
   ipcMain.handle('stream:facebook:use-page-key', async event => {
     if (!isActiveProducerSender(event.sender))
       throw new Error('The key action must come from the active Facebook Producer.');
@@ -326,9 +329,10 @@ app.whenReady().then(() => {
       mainWindow.webContents.send('stream:facebook:key-updated',{sourceId:id});
     return {ok:true};
   });
-  ipcMain.handle('stream:facebook:open', (_event, _mode, sourceId = null) => {
+  ipcMain.handle('stream:facebook:open', (_event, mode, sourceId = null) => {
     openFacebookProducer(mainWindow, {
       sourceId,
+      mode: mode === 'headless' ? 'headless' : 'manual',
       onIngestionState: (id,state) => {
         producerRecovery.handleReception(id,state);
         // Producer can close after the parent window's webContents has already

@@ -74,6 +74,40 @@ test('Facebook Producer opens visibly and reuses existing window',()=>{
   expect(first.options.webPreferences.backgroundThrottling).toBe(false);
 });
 
+test('background Producer starts truly hidden and can later be opened manually',()=>{
+  expect(controller.hasProducerWindow('facebook')).toBe(false);
+  const win=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'headless'});
+  expect(win.options.show).toBe(false);
+  expect(win.isVisible()).toBe(false);
+  expect(controller.hasProducerWindow('facebook')).toBe(true);
+  expect(controller.hasProducerWindow('other')).toBe(false);
+  expect(controller.hasValidProducerSession('facebook')).toBe(true);
+  expect(win.loaded).toHaveLength(1);
+  controller.openFacebookProducer(null,{sourceId:'facebook',mode:'headless'});
+  expect(win.isVisible()).toBe(false);
+  expect(win.loaded).toHaveLength(1);
+  controller.openFacebookProducer(null,{sourceId:'facebook',mode:'manual'});
+  expect(win.isVisible()).toBe(true);
+  expect(win.loaded).toHaveLength(1);
+  controller.closeFacebookProducer('facebook');
+  expect(controller.hasProducerWindow('facebook')).toBe(false);
+});
+
+test('a background request never hides an already visible Producer',()=>{
+  const win=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'manual'});
+  const again=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'headless'});
+  expect(again).toBe(win);
+  expect(win.isVisible()).toBe(true);
+  expect(win.loaded).toHaveLength(1);
+});
+
+test('hidden Producer navigating through login still counts as an open window',()=>{
+  const win=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'headless'});
+  win.url='https://www.facebook.com/login/';
+  expect(controller.hasProducerWindow('facebook')).toBe(true);
+  expect(controller.hasValidProducerSession('facebook')).toBe(false);
+});
+
 test('closing window hides and reopening restores without page reload',()=>{
   const win=controller.openFacebookProducer(null,{sourceId:'facebook',mode:'manual'});
   win.close();

@@ -2,10 +2,11 @@
 const fs=require('fs'),path=require('path');
 const src=name=>fs.readFileSync(path.join(__dirname,'..',name),'utf8');
 
-test('Facebook Producer is manual, visible, and retained headlessly when closed',()=>{
+test('Facebook Producer opens visibly on manual request, supports hidden setup, and is retained when closed',()=>{
   const main=src('main.js'), controller=src('facebookProducerController.js');
   expect(main).toContain("'stream:facebook:open'");
-  expect(controller).toContain('show:true');
+  expect(controller).toContain('show:!headless');
+  expect(controller).toContain("options.mode === 'headless'");
   expect(controller).toContain('backgroundThrottling:false');
   expect(controller).toContain("win.on('close', event =>");
   expect(controller).toContain('win.hide();');
