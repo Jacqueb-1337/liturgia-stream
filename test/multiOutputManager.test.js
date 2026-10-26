@@ -148,6 +148,68 @@ describe('shared local encoder with independent RTMP publishers',()=>{
     await manager.stop();
   });
 
+  test('independently retries each failed destination on every repeated disconnect',async()=>{
+    const spawned=[];
+    const tasks=[];
+    const manager=new MultiOutputManager({
+      spawnProcess:()=>{const c=fakeProcess();spawned.push(c);return c},
+      setTimeout:(cb,delay)=>{const item={cb,delay,cancelled:false};tasks.push(item);return item},
+      clearTimeout:item=>{item.cancelled=true}
+    });
+    await manager.start(config([one,two]));
+    expect(spawned).toHaveLength(3);
+    const encoder=spawned[0], originalYoutube=spawned[2];
+    for(let i=0;i<5;i++){
+      const facebook=i===0 ? spawned[1] : spawned.at(-1);
+      facebook.emit('close',1);
+      const next=tasks.find(item=>!item.cancelled && item.delay===2000);
+      expect(next).toBeDefined();
+      next.cancelled=true;
+      next.cb();
+      expect(spawned).toHaveLength(4+i);
+    }
+    expect(encoder.kill).not.toHaveBeenCalled();
+    expect(originalYoutube.kill).not.toHaveBeenCalled();
+    expect(manager.snapshot().sources.map(x=>x.id)).toEqual(['facebook','youtube']);
+    await manager.stop();
+  });
+
+  test('stalled RTMP publisher is independently recycled when live encoded frames continue',async()=>{
+    const children=[];
+    let clock=100000;
+    const manager=new MultiOutputManager({
+      spawnProcess:()=>{const c=fakeProcess();children.push(c);return c},
+      now:()=>clock
+    });
+    await manager.start(config([one,two]));
+    const encoder=children[0], facebook=children[1], youtube=children[2];
+    facebook.stderr.emit('data','frame=30\n');
+    youtube.stderr.emit('data','frame=30\n');
+    clock+=25000;
+    youtube.stderr.emit('data','frame=600\n');
+    clock+=21000;
+    encoder.stdout.emit('data',Buffer.from('mpegts packet'));
+    expect(facebook.kill).toHaveBeenCalledTimes(1);
+    expect(youtube.kill).not.toHaveBeenCalled();
+    expect(encoder.kill).not.toHaveBeenCalled();
+    expect(manager.snapshot().sources.find(x=>x.id==='facebook').state).toBe('reconnecting');
+    await manager.stop();
+  });
+
+  test('encoder idle does not cause arbitrary publisher shutdowns',async()=>{
+    const children=[];
+    let clock=100000;
+    const manager=new MultiOutputManager({
+      spawnProcess:()=>{const c=fakeProcess();children.push(c);return c},
+      now:()=>clock
+    });
+    await manager.start(config([one,two]));
+    clock+=300000;
+    expect(children[1].kill).not.toHaveBeenCalled();
+    expect(children[2].kill).not.toHaveBeenCalled();
+    await manager.stop();
+  });
+
   test('never sends stale headerless WebM data to a restarted encoder',async()=>{
     const children=[];
     let retry;

@@ -11,6 +11,7 @@ const { buildWebmOutputArgs, selectStreamingEncoder } = require('./ffmpegRuntime
 const { StreamOutputManager } = require('./outputManager');
 
 const PUBLISH_RETRY_MS = 2000; // Every failed destination is retried independently at a fixed interval.
+const PUBLISH_STALL_MS = 45000; // An alive FFmpeg process can still have a dead RTMP connection.
 const ENCODER_RETRY_MS = 2000;
 const EBML_HEADER = 0x1a45dfa3;
 const MAX_PUBLISH_BUFFER = 6 * 1024 * 1024;
@@ -51,6 +52,7 @@ class MultiOutputManager extends EventEmitter {
     this.spawnProcess = options.spawnProcess || spawn;
     this.setTimeoutImpl = options.setTimeout || setTimeout;
     this.clearTimeoutImpl = options.clearTimeout || clearTimeout;
+    this.nowImpl = options.now || Date.now;
     this.encoder = null;
     this.targets = new Map();
     this.config = null;
@@ -293,6 +295,19 @@ class MultiOutputManager extends EventEmitter {
       for (const target of this.targets.values()) {
         const sink = target.child?.stdin;
         if (!sink?.writable || sink.destroyed) continue;
+        // Only check while the shared encoder actually produces media. A
+        // publisher can be stuck on a dead TCP/RTMPS session without exiting.
+        // Recycle that one publisher; its normal 2s retry loop will reopen it.
+        const lastFrameAt = target.lastPublisherProgressAt || target.publisherOpenedAt;
+        if (lastFrameAt && this.nowImpl() - lastFrameAt > PUBLISH_STALL_MS) {
+          if (!target.stallTerminationRequested) {
+            target.stallTerminationRequested = true;
+            target.error = 'Publisher stopped processing live video; reconnecting.';
+            this.diagnostic('publisher-stalled',{sourceId:target.id,name:target.name});
+            void this.terminateProcess(target.child);
+          }
+          continue;
+        }
         if (sink.writableLength > MAX_PUBLISH_BUFFER) {
           target.error = 'The publisher cannot keep up with the encoded stream.';
           this.terminateProcess(target.child);
@@ -424,6 +439,10 @@ class MultiOutputManager extends EventEmitter {
       stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true
     });
     target.child = child;
+    target.publisherOpenedAt = this.nowImpl();
+    target.lastPublisherProgressAt = 0;
+    target.lastPublisherFrame = 0;
+    target.stallTerminationRequested = false;
     this.diagnostic('publisher-spawn',{sourceId:target.id,name:target.name,pid:child.pid});
     target.state = 'connecting';
     target.error = '';
@@ -432,6 +451,7 @@ class MultiOutputManager extends EventEmitter {
     let log = '', failureHint = '', completed = false, progress = '', lastProgressLogged=0;
     const openedAt = Date.now();
     child.stderr?.on('data', data => {
+      if (this.stopRequested || target.child !== child) return;
       const raw = String(data);
       if (/error|failed|invalid|denied|rejected|refused|io error|unable/i.test(raw) || Date.now()-lastProgressLogged>3000) {lastProgressLogged=Date.now();this.diagnostic('publisher-stderr',{sourceId:target.id,pid:child.pid,text:sanitize(raw)});}
       if (/error|failed|invalid|denied|rejected|refused|io error|unable/i.test(raw)) log = sanitize(raw);
@@ -451,7 +471,12 @@ class MultiOutputManager extends EventEmitter {
             !/error opening output/i.test(line)) failureHint = sanitize(line).slice(-320);
         const frameMatch = /^frame\s*=\s*(\d+)(?:\s|$)/.exec(line.trim());
         if (!frameMatch) continue;
-        if (Number(frameMatch[1]) > 0 && target.state !== 'live') {
+        const frame = Number(frameMatch[1]);
+        if (target.child === child && frame > target.lastPublisherFrame) {
+          target.lastPublisherFrame = frame;
+          target.lastPublisherProgressAt = this.nowImpl();
+        }
+        if (frame > 0 && target.state !== 'live') {
           target.state = 'live';
           target.retry = 0;
           this.diagnostic('publisher-transmitting', {sourceId:target.id,pid:child.pid,frames:Number(frameMatch[1]),elapsedMs:Date.now()-openedAt});

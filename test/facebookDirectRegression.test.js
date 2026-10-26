@@ -76,6 +76,26 @@ test('Facebook-only overrides the selected AMF hardware encoder but other destin
   await otherManager.stop();
 });
 
+test('direct Facebook independently reconnects after every repeated FFmpeg disconnect until explicitly stopped',async()=>{
+  const children=[], tasks=[];
+  const manager=new MultiOutputManager({
+    spawnProcess:()=>{const child=fakeProcess();children.push(child);return child;},
+    setTimeout:(callback,delay)=>{const task={callback,delay};tasks.push(task);return task;},
+    clearTimeout:jest.fn()
+  });
+  await manager.start({runtime,output,destinations:[fb]});
+  for (let i=0;i<5;i++) {
+    children.at(-1).emit('close',1);
+    const retry=tasks.shift();
+    expect(retry.delay).toBe(2000);
+    retry.callback();
+    expect(children).toHaveLength(i+2);
+    expect(manager.snapshot().sources.map(x=>x.id)).toEqual(['fb']);
+  }
+  await manager.stop();
+  expect(manager.snapshot().sources).toHaveLength(0);
+});
+
 test('Facebook-only fails clearly if software H.264 is unavailable, rather than testing AMF again',async()=>{
   const spawnProcess=jest.fn(()=>fakeProcess());
   const manager=new MultiOutputManager({spawnProcess});

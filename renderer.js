@@ -1336,10 +1336,13 @@ function destinationDisplayText(item) {
   if (meta === 'awaiting') {
     const recovery = facebookRecoveryMessages.get(item.id);
     if (recovery?.state === 'reconnecting') return 'Facebook waiting · Reconnecting';
-    if (recovery?.state === 'waiting') return 'Facebook waiting · Check stream key';
+    if (recovery?.state === 'waiting' || recovery?.state === 'error') return 'Facebook waiting · Auto-retrying';
     return 'Sending data · Facebook waiting';
   }
-  if (meta === 'preview-error') return 'Sending data · Playback error';
+  if (meta === 'preview-error') {
+    const recovery = facebookRecoveryMessages.get(item.id);
+    return recovery ? 'Playback error · Auto-retrying' : 'Sending data · Playback error';
+  }
   return 'Sending data · Facebook unverified';
 }
 function isFacebookDestination(item) {
