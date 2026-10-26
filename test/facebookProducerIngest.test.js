@@ -25,6 +25,8 @@ test('Source cards open Producer manually and do not start publishing on click',
 });
 test('Facebook statuses show transport, Meta reception, and playback errors separately',()=>{
   expect(html).toContain("if (meta === 'broadcasting-preview-error') return 'Live · Playback error'");
-  expect(html).toContain("if (meta === 'awaiting') return 'Sending data · Facebook waiting'");
+  expect(html).toContain("if (meta === 'awaiting') {");
+  expect(html).toContain("return 'Sending data · Facebook waiting'");
+  expect(html).toContain("return 'Facebook waiting · Reconnecting'");
   expect(html).toContain('streamStatusLabel.textContent');
 });

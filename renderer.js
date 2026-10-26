@@ -1310,6 +1310,7 @@ let destinations = [];
 const destinationStates = new Map();
 const destinationErrors = new Map();
 const facebookIngestionStates = new Map();
+const facebookRecoveryMessages = new Map();
 let pendingSavedStreamConfig = null;
 
 function destinationState(id) {
@@ -1332,7 +1333,12 @@ function destinationDisplayText(item) {
   if (meta === 'broadcasting') return 'Publicly live (Producer)';
   if (meta === 'broadcasting-preview-error') return 'Live · Playback error';
   if (meta === 'receiving') return 'Facebook receiving';
-  if (meta === 'awaiting') return 'Sending data · Facebook waiting';
+  if (meta === 'awaiting') {
+    const recovery = facebookRecoveryMessages.get(item.id);
+    if (recovery?.state === 'reconnecting') return 'Facebook waiting · Reconnecting';
+    if (recovery?.state === 'waiting') return 'Facebook waiting · Check stream key';
+    return 'Sending data · Facebook waiting';
+  }
   if (meta === 'preview-error') return 'Sending data · Playback error';
   return 'Sending data · Facebook unverified';
 }
@@ -1908,8 +1914,18 @@ async function toggleDestination(id) {
 window.liturgiaStream.onFacebookIngestionState(({sourceId, state}) => {
   if (!['unknown','awaiting','receiving','broadcasting','broadcasting-preview-error','preview-error'].includes(state)) return;
   facebookIngestionStates.set(sourceId,state);
+  if (['receiving','broadcasting','broadcasting-preview-error'].includes(state))
+    facebookRecoveryMessages.delete(sourceId);
   renderDestinationCards();
   renderAggregateStreamStatus();
+});
+window.liturgiaStream.onFacebookRecovery(({sourceId,state,message}) => {
+  if (!sourceId || !['reconnecting','waiting','error'].includes(state)) return;
+  facebookRecoveryMessages.set(sourceId,{state,message});
+  renderDestinationCards();
+  renderLiveDestinations();
+  renderAggregateStreamStatus();
+  if (message) streamStatusDetail.textContent = message;
 });
 document.getElementById('apply-scene-live').addEventListener('click', () => {
   if (!outputActive || !sceneChangesPending) return;
@@ -1924,6 +1940,7 @@ async function handleOutputStatus(status) {
     destinationStates.set(status.sourceId, status.state === 'stopped' ? 'offline' : status.state);
     if (status.state === 'stopped' || status.state === 'connecting' || status.state === 'reconnecting')
       facebookIngestionStates.delete(status.sourceId);
+    if (status.state === 'stopped') facebookRecoveryMessages.delete(status.sourceId);
     renderDestinationCards();
     if (status.state === 'live') {
       streamStatusLabel.textContent = 'Sending video';
@@ -1996,6 +2013,7 @@ async function handleOutputStatus(status) {
     streamStatusDetail.textContent = 'Your settings are saved for next time.';
     destinationStates.clear();
     facebookIngestionStates.clear();
+    facebookRecoveryMessages.clear();
     renderDestinationCards();
     goLiveButton.disabled = false;
   } else if (status.state === 'connecting') {

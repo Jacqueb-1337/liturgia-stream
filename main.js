@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, session, safeStorage, dialog } = require('e
 const { createSettingsStore } = require('./settingsStore');
 const { executableCandidates, probeFirstAvailable, buildRtmpUrl } = require('./ffmpegRuntime');
 const { MultiOutputManager } = require('./multiOutputManager');
+const { createFacebookProducerRecovery } = require('./facebookProducerRecovery');
 const { analyzeEncodedSample } = require('./mediaSampleAnalyzer');
 const { openFacebookProducer, closeFacebookProducer, updateFacebookProducer, getActiveSourceId, isActiveProducerSender, readProducerPageKey, hasValidProducerSession } = require('./facebookProducerController');
 const { createUpdateService } = require('./updateService');
@@ -24,6 +25,7 @@ const publicInstances = () => [...discovered.values()].map(({ styleToken, ...ins
 let settingsStore = null;
 let encoderProbe = null;
 let outputManager = null;
+let producerRecovery = null;
 let updateService = null;
 let quitAfterOutputStopped = false;
 const targetServerById = new Map();
@@ -209,6 +211,14 @@ app.whenReady().then(() => {
       console.warn('[Stream GPU]', error.message));
   }
   outputManager = new MultiOutputManager();
+  producerRecovery = createFacebookProducerRecovery({
+    snapshot: () => outputManager.snapshot(),
+    reconnect: (id, force) => outputManager.reconnectDestination(id, force),
+    notify: state => {
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed())
+        mainWindow.webContents.send('stream:facebook:recovery', state);
+    }
+  });
   const diagnosticLog = (category, details = {}) => {
     const safe = JSON.parse(JSON.stringify(details, (key, value) => {
       if (/key|token|secret|password|outputUrl/i.test(key)) return '[REDACTED]';
@@ -238,6 +248,7 @@ app.whenReady().then(() => {
   outputManager.on('status', (status) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('stream:output:status', status);
     updateFacebookProducer(status);
+    if (status.sourceId && status.state === 'stopped') producerRecovery.clear(status.sourceId);
   });
   ipcMain.handle('stream:config:get', () => settingsStore.load());
   ipcMain.handle('stream:output:start', async (_event, ids = null) => {
@@ -270,6 +281,8 @@ app.whenReady().then(() => {
   ipcMain.handle('stream:output:stop', async (_event, id = null) => {
     // Disconnecting RTMP never destroys the separately retained Producer page.
     await outputManager.stop(id);
+    if (id) producerRecovery.clear(id);
+    else producerRecovery.dispose();
   });
   ipcMain.handle('stream:output:status:get', () => outputManager.snapshot());
   ipcMain.handle('stream:destination:save', async (_event, item) => {
@@ -277,6 +290,7 @@ app.whenReady().then(() => {
     if (outputManager.snapshot().sources.some(source=>source.id===saved.id) &&
         (String(item.streamKey || '').trim() || String(item.server || '').trim())) {
       const [credentials]=await settingsStore.getDestinationCredentialsByIds([saved.id]);
+      producerRecovery.suppressAfterManualReconnect(saved.id);
       const result=await outputManager.replaceDestination(saved.id,
         buildRtmpUrl(credentials.server,credentials.streamKey));
       if (!result.ok) throw new Error('Destination saved, but reconnect failed: '+result.reason);
@@ -304,6 +318,7 @@ app.whenReady().then(() => {
     const outputUrl=buildRtmpUrl(existing.server,key);
     await settingsStore.saveDestination({id,name:existing.name,server:existing.server,streamKey:key});
     if (outputManager.snapshot().sources.some(source=>source.id===id)) {
+      producerRecovery.suppressAfterManualReconnect(id);
       const result=await outputManager.replaceDestination(id,outputUrl);
       if (!result.ok) throw new Error(result.reason || 'Could not restart Facebook output.');
     }
@@ -315,6 +330,7 @@ app.whenReady().then(() => {
     openFacebookProducer(mainWindow, {
       sourceId,
       onIngestionState: (id,state) => {
+        producerRecovery.handleReception(id,state);
         // Producer can close after the parent window's webContents has already
         // been destroyed. BrowserWindow.isDestroyed() alone is insufficient.
         try {
