@@ -315,7 +315,7 @@ app.whenReady().then(() => {
   ipcMain.handle('stream:rendering-gpu:apply', (_event, preference) =>
     applyRenderingGpuPreference(preference, {packaged:app.isPackaged,executablePath:process.execPath}));
   require('./vstHost').registerVst({ipcMain,dialog,app,getWindow:()=>mainWindow,loadDevices:async()=> (await settingsStore.load()).devices});
-  const restream = createRestreamClient({directory:app.getPath('userData'),safeStorage,openExternal:url=>require('electron').shell.openExternal(url),clientId:process.env.RESTREAM_CLIENT_ID || require('./restreamConfig.json').clientId,brokerUrl:process.env.RESTREAM_BROKER_URL || require('./restreamConfig.json').brokerUrl});
+  const restream = createRestreamClient({directory:app.getPath('userData'),safeStorage,openExternal:url=>require('electron').shell.openExternal(url),clientId:process.env.RESTREAM_CLIENT_ID || require('./restreamConfig.json').clientId,brokerUrl:process.env.RESTREAM_BROKER_URL || require('./restreamConfig.json').brokerUrl,fetchImpl:(url,options)=>require('electron').net.fetch(url,options)});
   const restreamMonitor = new RestreamMonitor(restream);
   const recovery=new (require('./restreamRecovery').RestreamRecovery)(restream,{
     isLive:()=>outputManager.snapshot().sources.some(d=>d.id==='restream-account'&&d.state==='live'),

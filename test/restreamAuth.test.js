@@ -60,3 +60,20 @@ test('channel update retries temporary gateway failures but stops on permanent a
   global.fetch=jest.fn(async()=>({ok:false,status:401}));await expect(client.setChannel(1,false)).rejects.toThrow('401');expect(global.fetch).toHaveBeenCalledTimes(1);
  }finally{global.fetch=prior;await fs.rm(dir,{recursive:true,force:true});}
 });
+
+test('link uses injected transport for token exchange and stream key request',async()=>{
+ const fs=require('fs/promises'),os=require('os'),path=require('path');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'restream-link-'));
+ try{
+  const fetchImpl=jest.fn(async(url,options)=>url.includes('token.php')?{ok:true,json:async()=>({access_token:'mock-access',refresh_token:'mock-refresh'})}:{ok:true,status:200,text:async()=>JSON.stringify({streamKey:'mock-key'})});
+  const client=require('../restreamAuth').createRestreamClient({directory:dir,clientId:'test',brokerUrl:'https://example.test/token.php',safeStorage:{isEncryptionAvailable:()=>true,encryptString:v=>Buffer.from(v)},fetchImpl,openExternal:async raw=>{const state=new URL(raw).searchParams.get('state');await get(REDIRECT+'?code=test-code&state='+state);}});
+  await expect(client.link()).resolves.toEqual({streamKey:'mock-key'});
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(fetchImpl.mock.calls[0][0]).toBe('https://example.test/token.php');
+  expect(fetchImpl.mock.calls[1][0]).toBe('https://api.restream.io/v2/user/streamKey');
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
+test('token broker connection failure is attributed without exposing authorization credentials',async()=>{
+ const client=require('../restreamAuth').createRestreamClient({directory:require('os').tmpdir(),clientId:'test',brokerUrl:'https://example.test/token.php',safeStorage:{isEncryptionAvailable:()=>true},fetchImpl:async()=>{throw new TypeError('fetch failed',{cause:{code:'UNABLE_TO_VERIFY_LEAF_SIGNATURE'}});},openExternal:async raw=>{await get(REDIRECT+'?code=private-test-code&state='+new URL(raw).searchParams.get('state'));}});
+ await expect(client.link()).rejects.toThrow('Liturgia Restream token service could not connect (UNABLE_TO_VERIFY_LEAF_SIGNATURE)');
+});
