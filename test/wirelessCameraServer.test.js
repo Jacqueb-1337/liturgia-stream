@@ -48,3 +48,21 @@ async function join(url,ca,slot){
   expect(server.status().connected).toEqual([]);
  }finally{server.stop();}
 },20000);
+
+test('hosted pairing identity remains available during failed registration and recovery',async()=>{
+ const {createHostedCameraServer}=require('../wirelessCameraHosted');
+ let fail=true;
+ const fetchImpl=jest.fn(async()=>{if(fail)throw new TypeError('fetch failed',{cause:{code:'ERR_CERT_AUTHORITY_INVALID'}});return {ok:true,json:async()=>({session:null})};});
+ const server=createHostedCameraServer({userData:dir,notify:()=>{},fetchImpl});
+ const pause=()=>new Promise(r=>setImmediate(r));
+ try{
+  const initial=server.setSlots([a]);const pairId=initial.pairIds[a.id];expect(pairId).toMatch(/^[a-f0-9]{64}$/);
+  server.start();await pause();
+  expect(server.status().online).toEqual([]);
+  expect(server.status().registrationErrors[a.id]).toContain('ERR_CERT_AUTHORITY_INVALID');
+  expect(server.status().pairIds[a.id]).toBe(pairId);
+  fail=false;server.start();await pause();
+  expect(server.status().online).toEqual([a.id]);expect(server.status().registrationErrors[a.id]).toBeUndefined();
+  expect(server.status().pairIds[a.id]).toBe(pairId);
+ }finally{server.stop();}
+});

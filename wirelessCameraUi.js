@@ -61,14 +61,47 @@
    else message('Wireless camera server ready. Scan a camera QR code.');
   });
  }
+ let pairingDialog=null;
  async function pair(id){
-  const s=find(id);if(!s)return;server=await api.wirelessStatus();if(!server.url){await configure();return;}if(server.hosted&&!server.online.includes(id)){message('Waiting for camera registration. Check internet connectivity and try the QR code again.');return;}
-  const url=server.url+'/#'+new URLSearchParams({id:server.pairIds?.[s.id]||s.id,token:s.token});const {d,f,actions}=modal(label(s));
-  const img=make('img');img.alt='Pairing QR code';img.width=240;img.height=240;img.src=await api.wirelessQr(url);f.append(img,make('p','Scan on the same Wi-Fi, grant camera access, then bookmark the page. Anyone with this private link can publish to this slot.'));
-  const input=make('input');input.readOnly=true;input.value=url;input.setAttribute('aria-label','Pairing URL');f.append(input);
-  if(server.localTrust){f.append(make('p','First time on this phone? Export the camera trust certificate from Stream and transfer it securely to the phone. On Android, install it as a CA certificate in Security settings. On iPhone, install the certificate profile and enable full trust in Settings > General > About > Certificate Trust Settings. Only trust a certificate from your own Stream computer.'));const exp=make('button','Export trust certificate');exp.type='button';exp.className='button secondary';exp.onclick=()=>void api.wirelessExportRoot().catch(e=>message(e.message));f.append(exp);}
-  const copy=make('button','Copy pairing link');copy.type='button';copy.className='button secondary';copy.onclick=()=>{input.select();document.execCommand('copy');};f.append(copy);
+  const s=find(id);if(!s){message('This camera is no longer saved.');return;}
+  if(pairingDialog?.open){pairingDialog.focus();return;}
+  const {d,f,actions}=modal(label(s));pairingDialog=d;d.dataset.pairingCamera=id;
+  const status=make('p','Preparing pairing link…');status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.className='helper';f.append(status);
+  const img=make('img');img.alt='Pairing QR code';img.width=240;img.height=240;img.hidden=true;f.append(img);
+  f.append(make('p','Scan on the same Wi-Fi, grant camera access, then bookmark the page. Keep this private pairing link within your team.'));
+  const input=make('input');input.readOnly=true;input.hidden=true;input.setAttribute('aria-label','Pairing URL');f.append(input);
+  const copy=make('button','Copy pairing link');copy.type='button';copy.className='button secondary';copy.disabled=true;copy.onclick=()=>{input.focus();input.select();if(document.execCommand('copy'))message('Pairing link copied.');};f.append(copy);
+  const retry=make('button','Retry connection');retry.type='button';retry.className='button secondary';f.append(retry);
+  const setup=make('button','Configure HTTPS');setup.type='button';setup.className='button secondary';setup.hidden=true;setup.onclick=()=>{d.close();void configure().catch(e=>message(e.message));};f.append(setup);
+  const trust=make('div');trust.hidden=true;f.append(trust);
   actions('Done',async()=>{});
+  let timer,busy=false,generatedUrl='',qrError='',lastError='',qrInFlight=false;
+  d.addEventListener('close',()=>{clearTimeout(timer);if(pairingDialog===d)pairingDialog=null;});
+  async function update(restart=false){
+   if(!d.open||busy)return;busy=true;clearTimeout(timer);retry.disabled=true;
+   try{
+    if(!find(id))throw Error('This camera is no longer saved.');
+    let current=await api.wirelessStatus();
+    if(!d.open)return;
+    if(restart||(current.hosted&&!current.pairIds?.[id])){await sync();current=await api.wirelessStart();}
+    if(!d.open)return;server=current;
+    setup.hidden=!!current.url||current.hosted;
+    const pairId=current.hosted?current.pairIds?.[id]:id;
+    if(!current.url||!pairId){status.textContent=current.hosted?'Preparing camera registration. Retry if this persists.':'Configure HTTPS before pairing this camera.';return;}
+    const url=current.url+'/#'+new URLSearchParams({id:pairId,token:find(id).token});
+    input.value=url;input.hidden=false;copy.disabled=false;
+    if(current.localTrust&&trust.hidden){trust.hidden=false;trust.append(make('p','This local server requires its trust certificate on each phone. Export it and install it before connecting.'));const exp=make('button','Export trust certificate');exp.type='button';exp.className='button secondary';exp.onclick=()=>void api.wirelessExportRoot().catch(e=>message(e.message));trust.append(exp);}
+    if(generatedUrl!==url||restart&&qrError){
+     generatedUrl=url;qrError='';img.hidden=true;qrInFlight=true;
+     void api.wirelessQr(url).then(data=>{if(!d.open||generatedUrl!==url)return;img.src=data;img.hidden=false;}).catch(()=>{if(d.open&&generatedUrl===url)qrError=' QR rendering failed; use Copy pairing link or retry.';}).finally(()=>{qrInFlight=false;if(d.open&&!busy)void update();});
+    }
+    lastError=current.registrationErrors?.[id]||'';
+    status.textContent=(current.hosted&&!current.online?.includes(id)?lastError?lastError+'. The QR is saved; phones can connect when the service recovers.':'Registering camera with the pairing service…': 'Ready to scan.')+(qrInFlight?' Generating QR…':qrError);
+   }catch(e){status.textContent='Pairing setup failed: '+e.message+'. Retry connection.';}
+   finally{busy=false;retry.disabled=false;if(d.open)timer=setTimeout(()=>void update(),1000);}
+  }
+  retry.onclick=()=>void update(true);
+  void update();
  }
  async function remove(id){const old=structuredClone(selectedDevices);selectedDevices.wirelessCameras=slots().filter(s=>s.id!==id);selectedDevices.cameraIds=cameraIds().filter(x=>x!==id);reconcileWirelessAudioSlots();if(selectedDevices.cameraId===id)selectedDevices.cameraId=selectedDevices.cameraIds[0]||'';if(!await saveDeviceSelections()){selectedDevices=old;throw Error('Could not save removal.');}close(id);wirelessAudioChanged(audioId(id));await sync();await refreshVideoDevices();await refreshAudioDevices();}
  async function rotate(id){if(!await confirmAction('Revoke the current QR code and bookmarked link?','Revoke link'))return;const s=find(id);if(!s)return;const old=s.token;s.token=token();if(!await saveDeviceSelections()){s.token=old;return;}close(id);await sync();await pair(id);}

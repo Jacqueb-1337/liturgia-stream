@@ -210,7 +210,7 @@ app.whenReady().then(() => {
         {packaged:true,executablePath:process.execPath})).catch(error =>
       console.warn('[Stream GPU]', error.message));
   }
-  const wirelessOptions={userData:app.getPath('userData'),dialog,window:()=>mainWindow,notify:m=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('wireless:signal',m);}};
+  const wirelessOptions={userData:app.getPath('userData'),fetchImpl:(url,options)=>require('electron').net.fetch(url,options),dialog,window:()=>mainWindow,notify:m=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('wireless:signal',m);}};
   const localWireless=process.argv.includes('--wireless-local-test');
   wirelessServer=localWireless?require('./wirelessCameraServer').createWirelessCameraServer(wirelessOptions):require('./wirelessCameraHosted').createHostedCameraServer(wirelessOptions);
   const wirelessIpc=(name,fn)=>ipcMain.handle('wireless:'+name,(event,arg)=>{if(event.sender!==mainWindow?.webContents)throw Error('Unauthorized');return fn(arg);});
