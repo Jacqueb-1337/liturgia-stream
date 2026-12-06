@@ -187,3 +187,9 @@ test('preserves encoder initialization error instead of claiming FFmpeg is missi
  expect(result.available).toBe(false);
  expect(result.error).toMatch(/no H.264 encoder could initialize/);
 });
+
+test('WebM input avoids removed FFmpeg input queue option',()=>{
+ const args=buildWebmOutputArgs({outputUrl:'pipe:1',encoder:'libx264',width:1280,height:720,fps:30});
+ expect(args).not.toContain('-thread_queue_size');
+ expect(args.slice(args.indexOf('-f'),args.indexOf('-i')+2)).toEqual(['-f','webm','-i','pipe:0']);
+});
