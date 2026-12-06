@@ -50,6 +50,7 @@ function normalizeDeviceConfig(d={}){
  d=d||{};
  const result={cameraId:String(d.cameraId||'').slice(0,512),microphoneId:String(d.microphoneId||'').slice(0,512)};
  if(Array.isArray(d.cameraIds))result.cameraIds=[...new Set(d.cameraIds.map(x=>String(x).slice(0,512)).filter(Boolean))].slice(0,12);
+ if(Array.isArray(d.wirelessCameras))result.wirelessCameras=require('./wirelessCameraServer').normalizeSlots(d.wirelessCameras);
  const gain=x=>Number.isFinite(Number(x))?Math.max(0,Math.min(1,Number(x))):1;
  if(Array.isArray(d.audioInputs))result.audioInputs=d.audioInputs.slice(0,12).filter(x=>x?.id).map(x=>({id:String(x.id).slice(0,512),label:String(x.label||'Microphone').slice(0,120),gain:gain(x.gain),muted:x.muted===true,...(x.effects?{effects:normalizeEffects(x.effects)}:{})}));
  if(d.masterGain!=null)result.masterGain=gain(d.masterGain);
