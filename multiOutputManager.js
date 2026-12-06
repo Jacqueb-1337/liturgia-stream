@@ -116,7 +116,7 @@ class MultiOutputManager extends EventEmitter {
   }
 
   async start(config) {
-    if (!config?.runtime?.available || !config.runtime.executablePath) throw new Error('FFmpeg is not available.');
+    if (!config?.runtime?.available || !config.runtime.executablePath) throw new Error(config?.runtime?.error || 'FFmpeg is not available.');
     if (config.output?.encoderPreference!=="browser_h264"&&!config.runtime.supported?.length) throw new Error('No H.264 encoder is available.');
     if (!config.destinations?.length) throw new Error('Choose at least one destination.');
     if (this.state === 'stopping') throw new Error('Wait until the previous stream disconnects.');
