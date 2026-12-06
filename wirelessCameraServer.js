@@ -32,7 +32,7 @@ function createWirelessCameraServer({userData,notify,dialog,window}){
   config.expires=inspectCertificate(options.cert,config.host);
   const origin='https://'+config.host+':'+PORT;
   const listener=https.createServer(options,(req,res)=>{
-   const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Permissions-Policy':'camera=(self), microphone=()','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' wss://"+config.host+":"+PORT+"; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"};
+   const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Permissions-Policy':'camera=(self), microphone=(self)','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' wss://"+config.host+":"+PORT+"; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"};
    const fileName=req.url==='/'?'phoneCamera.html':req.url==='/phoneCamera.js'?'phoneCamera.js':null;
    if(req.method!=='GET'||!fileName){res.writeHead(404,headers);res.end();return;}
    res.writeHead(200,{...headers,'Content-Type':fileName.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8'});res.end(fs.readFileSync(path.join(__dirname,fileName)));

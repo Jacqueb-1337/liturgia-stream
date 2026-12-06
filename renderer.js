@@ -1285,6 +1285,7 @@ document.getElementById('enable-video').addEventListener('click', async () => {
 });
 let audioStream = null;
 let testedAudioDeviceId = null;
+let audioMeterOwnsStream = true;
 let audioContext = null;
 let meterFrame = 0;
 async function refreshAudioDevices() {
@@ -1295,15 +1296,18 @@ async function refreshAudioDevices() {
   const previous = select.value || selectedDevices.microphoneId || '';
   select.replaceChildren(new Option(microphones.length ? 'Choose a microphone' : 'No microphone found', ''));
   for (const device of microphones) select.add(new Option(device.label || 'Microphone', device.deviceId));
-  if (microphones.some((device) => device.deviceId === previous)) select.value = previous;renderMediaDeviceLists();
-  document.getElementById('audio-message').textContent = microphones.length
+  window.wirelessCameras?.addAudioOptions(select);
+  if ([...select.options].some(o=>o.value===previous)) select.value = previous;renderMediaDeviceLists();
+  document.getElementById('audio-message').textContent = selectedDevices.wirelessCameras?.length ? microphones.length+' local microphone(s) / '+selectedDevices.wirelessCameras.length+' wireless microphone slot(s).' : microphones.length
     ? `${microphones.length} microphone ${microphones.length === 1 ? 'device' : 'devices'} found.`
     : 'No microphone found. Connect a microphone, then refresh.';
 }
+async function resetMicrophoneMeter() {
+  cancelAnimationFrame(meterFrame);if(audioMeterOwnsStream)audioStream?.getTracks().forEach(track=>track.stop());audioStream=null;testedAudioDeviceId=null;audioMeterOwnsStream=true;const ctx=audioContext;audioContext=null;if(ctx&&ctx.state!=='closed')await ctx.close();document.getElementById('audio-level').style.width='0%';
+}
 async function startMicrophoneMeter(deviceId) {
-  audioStream?.getTracks().forEach((track) => track.stop());
-  if (audioContext) await audioContext.close();
-  audioStream = await navigator.mediaDevices.getUserMedia({
+  await resetMicrophoneMeter();
+  if(window.wirelessCameras?.isAudio(deviceId)){audioStream=window.wirelessCameras.audio(deviceId);if(!audioStream)throw Error('Phone microphone is offline or not enabled.');audioMeterOwnsStream=false;}else audioStream = await navigator.mediaDevices.getUserMedia({
     audio: deviceId ? { deviceId: { exact: deviceId } } : true,
     video: false
   });
@@ -2193,7 +2197,7 @@ window.liturgiaStream.onDiagnostic(entry => console.log('[Stream FFmpeg]',entry.
 
 window.addEventListener('beforeunload', () => {
   cameraStream?.getTracks().forEach((track) => track.stop());
-  audioStream?.getTracks().forEach((track) => track.stop());
+  if(audioMeterOwnsStream)audioStream?.getTracks().forEach((track) => track.stop());
   if (audioContext) audioContext.close();
   if (programSocket) programSocket.close();
   if (programFrame) programFrame.close();
@@ -2710,11 +2714,28 @@ async function addVideoDevice(id){
 };
 async function addAudioDevice(id){
  if(!id||audioInputs().some(i=>i.id===id))return;
- const input={id,label:deviceLabel('audio-device',id,'Microphone'),gain:1,muted:false};audioInputs().push(input);
+ if(audioInputs().length>=12){document.getElementById('audio-message').textContent='Maximum 12 audio inputs.';return;}
+ const input={id,label:deviceLabel('audio-device',id,'Microphone'),gain:1,muted:!!window.wirelessCameras?.isAudio(id)};audioInputs().push(input);
  selectedDevices.microphoneId=audioInputs()[0]?.id||'';
  try{if(outputAudioContext&&mixMaster)await attachAudioInput(input);}catch(e){selectedDevices.audioInputs=audioInputs().filter(i=>i.id!==id);selectedDevices.microphoneId=audioInputs()[0]?.id||'';document.getElementById('audio-message').textContent=e.message;return;}
  await saveDeviceSelections();renderMediaDeviceLists();
 };
+function registerWirelessAudioInput(id,label){
+ let input=audioInputs().find(i=>i.id===id);
+ if(!input){if(audioInputs().length>=12){document.getElementById('audio-message').textContent='Phone microphone not added: maximum 12 audio inputs.';return;}input={id,label,gain:1,muted:true};audioInputs().push(input);selectedDevices.microphoneId=audioInputs()[0]?.id||'';void saveDeviceSelections();renderMediaDeviceLists();}
+ wirelessAudioChanged(id);
+}
+function wirelessAudioChanged(id){
+ const stream=window.wirelessCameras?.audio(id),entry=mixInputs?.get(id);
+ if(entry&&entry.stream!==stream)detachAudioInput(id);
+ if(testedAudioDeviceId===id&&audioStream!==stream)void resetMicrophoneMeter().catch(()=>{});
+ mixRetryAt.delete(id);if(stream&&audioInputs().some(i=>i.id===id))void recoverMixInputs();
+}
+async function resolveAudioInputStream(id){
+ if(window.wirelessCameras?.isAudio(id)){const stream=window.wirelessCameras.audio(id);return stream?{stream,shared:true}:null;}
+ const track=audioStream?.getAudioTracks()[0],shared=audioMeterOwnsStream&&track?.readyState==='live'&&(track.getSettings().deviceId===id||testedAudioDeviceId===id);
+ return {stream:shared?audioStream:await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:id}},video:false}),shared:!!shared};
+}
 async function removeAudioInput(id){
  selectedDevices.audioInputs=audioInputs().filter(i=>i.id!==id);selectedDevices.microphoneId=audioInputs()[0]?.id||'';
  detachAudioInput(id);await saveDeviceSelections();renderMediaDeviceLists();
@@ -2746,9 +2767,8 @@ async function attachAudioInput(input){
 async function openMixInput(input){
  if(!outputAudioContext||!mixMaster||mixInputs.has(input.id))return;
  const context=outputAudioContext,master=mixMaster,generation=mixGeneration;
- const track=audioStream?.getAudioTracks()[0],shared=track?.readyState==='live'&&(track.getSettings().deviceId===input.id||testedAudioDeviceId===input.id);
- const stream=shared?audioStream:await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:input.id}},video:false});
- const current=audioInputs().find(i=>i.id===input.id);if(generation!==mixGeneration||!current||context!==outputAudioContext||master!==mixMaster){if(!shared)stream.getTracks().forEach(t=>t.stop());return;}
+ const resolved=await resolveAudioInputStream(input.id);if(!resolved)return;const {stream,shared}=resolved;
+ const current=audioInputs().find(i=>i.id===input.id);if(generation!==mixGeneration||!current||context!==outputAudioContext||master!==mixMaster||(window.wirelessCameras?.isAudio(input.id)&&window.wirelessCameras.audio(input.id)!==stream)){if(!shared)stream.getTracks().forEach(t=>t.stop());return;}
  let source,gain,meter,rack;try{source=context.createMediaStreamSource(stream);gain=context.createGain();gain.gain.value=current.muted?0:current.gain??1;meter=createMixMeter(context);rack=streamEffectChain.create(context);rack.update(current.effects);source.connect(rack.input);rack.output.connect(gain).connect(meter.node).connect(mixMasterRack.input);mixInputs.set(input.id,{source,gain,stream,shared,meter,rack});mixRetryAt.delete(input.id);}catch(error){source?.disconnect();rack?.dispose();gain?.disconnect();meter?.node.disconnect();if(!shared)stream.getTracks().forEach(t=>t.stop());throw error;}
  for(const t of stream.getAudioTracks())t.addEventListener("ended",()=>{if(mixInputs?.get(input.id)?.stream!==stream)return;detachAudioInput(input.id);mixRetryAt.set(input.id,Date.now()+1000);},{once:true});
 }
@@ -2787,7 +2807,7 @@ async function recoverMixInputs(){
  const generation=mixGeneration;
  for(const input of audioInputs()){
   const entry=mixInputs.get(input.id);
-  if(entry&&!entry.stream.getAudioTracks().some(t=>t.readyState==='live')){detachAudioInput(input.id);mixRetryAt.set(input.id,Date.now()+1000);}
+  if(entry&&(!entry.stream.getAudioTracks().some(t=>t.readyState==='live')||(window.wirelessCameras?.isAudio(input.id)&&window.wirelessCameras.audio(input.id)!==entry.stream))){detachAudioInput(input.id);mixRetryAt.set(input.id,Date.now()+1000);}
   if(mixInputs.has(input.id)||mixPending.has(input.id)||(mixRetryAt.get(input.id)||0)>Date.now())continue;
   try{await attachAudioInput(input);}catch{if(generation===mixGeneration)mixRetryAt.set(input.id,Date.now()+5000);}
   if(generation!==mixGeneration)return;
@@ -2806,7 +2826,7 @@ function updateMixerMeters(){
  for(const row of document.querySelectorAll('#audio-mixer-channels .mixer-channel')){
   const id=row.dataset.meterId,meter=id==='master'?mixProtection?.meter:mixInputs?.get(id)?.meter;
   const db=readMixPeak(meter),el=row.querySelector('.mixer-level'),label=row.querySelector('.mixer-db');
-  el.value=Math.min(0,db);row.style.setProperty('--meter-level',Math.max(0,Math.min(100,(db+60)/60*100))+'%');label.textContent=!meter?(mixMaster&&id!=='master'?'Unavailable - retrying':'Inactive'):db<=-60?'No signal':db.toFixed(1)+' dBFS';
+  el.value=Math.min(0,db);row.style.setProperty('--meter-level',Math.max(0,Math.min(100,(db+60)/60*100))+'%');label.textContent=!meter?(window.wirelessCameras?.isAudio(id)&&!window.wirelessCameras.audio(id)?'Phone mic offline':mixMaster&&id!=='master'?'Unavailable - retrying':'Inactive'):db<=-60?'No signal':db.toFixed(1)+' dBFS';
   row.classList.toggle('mixer-overload',db>=0);
   const status=row.querySelector('.vst-status'),rack=id==='master'?mixMasterRack:mixInputs?.get(id)?.rack,fx=id==='master'?selectedDevices.masterEffects:audioInputs().find(i=>i.id===id)?.effects;
   row.querySelector('.audio-effects')?.renderVstParameters?.(rack?.getParameters()||[]);
