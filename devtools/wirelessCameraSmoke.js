@@ -19,7 +19,7 @@ let dir,phone,receiver;
  const id='wireless:'+crypto.randomUUID(),token=crypto.randomBytes(32).toString('hex'),slot={id,token,name:'Smoke test',number:1};
  await fs.writeFile(path.join(dir,'wireless-camera-tls.json'),JSON.stringify(tls));
  await fs.writeFile(path.join(dir,'settings.json'),JSON.stringify({devices:{cameraId:id,cameraIds:[id],wirelessCameras:[slot]},activeSceneId:'camera'}));
- require('../main');
+ process.argv.push('--wireless-local-test');require('../main');
  await app.whenReady();
  receiver=await until(()=>BrowserWindow.getAllWindows().find(w=>!w.isDestroyed()&&w.webContents.getURL().endsWith('index.html')),'main renderer');
  receiver.hide();
