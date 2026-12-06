@@ -74,6 +74,6 @@ test('link uses injected transport for token exchange and stream key request',as
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
 test('token broker connection failure is attributed without exposing authorization credentials',async()=>{
- const client=require('../restreamAuth').createRestreamClient({clientId:'test',brokerUrl:'https://example.test/token.php',safeStorage:{isEncryptionAvailable:()=>true},fetchImpl:async()=>{throw new TypeError('fetch failed',{cause:{code:'UNABLE_TO_VERIFY_LEAF_SIGNATURE'}});},openExternal:async raw=>{await get(REDIRECT+'?code=private-test-code&state='+new URL(raw).searchParams.get('state'));}});
+ const client=require('../restreamAuth').createRestreamClient({directory:require('os').tmpdir(),clientId:'test',brokerUrl:'https://example.test/token.php',safeStorage:{isEncryptionAvailable:()=>true},fetchImpl:async()=>{throw new TypeError('fetch failed',{cause:{code:'UNABLE_TO_VERIFY_LEAF_SIGNATURE'}});},openExternal:async raw=>{await get(REDIRECT+'?code=private-test-code&state='+new URL(raw).searchParams.get('state'));}});
  await expect(client.link()).rejects.toThrow('Liturgia Restream token service could not connect (UNABLE_TO_VERIFY_LEAF_SIGNATURE)');
 });
