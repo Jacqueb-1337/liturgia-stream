@@ -11,7 +11,7 @@ Liturgia Stream uses the trusted HTTPS camera page on the Liturgia API for pairi
 ## Operating
 - Camera slots are saved independently of connected phones. A disconnected camera renders black and remains available in scenes. Reconnecting resumes the same layer without restarting the output.
 - The API exchanges authenticated WebRTC session descriptions and short-lived session state; media is sent directly to Stream. No TURN relay is configured. Internet connectivity is required for pairing and ongoing signaling; direct connections require reachable network peers.
-- Phone audio is never captured. Use your regular audio inputs.
+- Phone audio is optional. Before connecting, enable **Send phone microphone audio** on the phone page and grant microphone permission. Stream automatically creates a named wireless microphone channel, initially muted; unmute it in the mixer when ready. The phone preview and receiver playback sink remain muted locally, so audio goes only through the mixer. Volume, mute, EQ, effects and sync-delay inserts work like other inputs. Camera audio is independent of scene visibility. To turn off phone capture, disconnect, clear the microphone option and reconnect. Channel settings survive reconnection; deleting the camera removes its microphone channel.
 - A pairing link is a private credential. Do not share it outside your team. Use the key icon to revoke the current link and disconnect its publisher. Each slot permits one phone at a time.
 - Actual resolution and latency depend on phone capabilities, Wi-Fi quality and browser negotiation. Keep the phone page visible and the phone awake. A browser may suspend camera access while backgrounded or locked.
 - Allow local/private-network traffic for Stream if prompted by the firewall. WebRTC negotiates local media ports. Guest network isolation may prevent peer connections.
@@ -24,5 +24,7 @@ The `deploy/stream-camera` directory is served at `https://apiliturgia.jacqueb.m
 Run `npm ci`, `npm run check`, `npm test`, and `npx electron devtools/wirelessCameraHostedSmoke.js`. The hosted smoke test creates an isolated Stream profile, verifies registration and QR generation, sends a fake Chromium camera through the real hosted HTTPS signaling service into a scene, disconnects and reconnects, then removes its test slot.
 
 The separate local TLS smoke test (`npx electron devtools/wirelessCameraSmoke.js`) exercises the development-only local HTTPS transport. It does not install a CA or modify the operator's settings.
+
+For an end-to-end hosted microphone test, run `npx electron devtools/wirelessCameraAudioHostedSmoke.js` after deploying the audio-enabled phone page. The smoke test verifies real audio samples, mute, effect settings, disconnection and reconnect using a generated microphone tone.
 
 Before church deployment, confirm physical Android Chrome and iPhone Safari camera permissions, multiple simultaneous devices, and recovery on the church Wi-Fi.
