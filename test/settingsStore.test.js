@@ -136,3 +136,44 @@ test('multiple devices and mixer preferences survive a settings round trip',asyn
  }finally{await fs.promises.rm(dir,{recursive:true,force:true});}
 
 });
+
+test('every saved wireless camera owns a muted microphone before any phone connects',async()=>{
+ const dir=await fs.promises.mkdtemp(path.join(os.tmpdir(),'stream-wireless-audio-'));
+ try{
+  const store=createSettingsStore(dir,{isEncryptionAvailable:()=>true});
+  const a={id:'wireless:11111111-1111-4111-8111-111111111111',token:'a'.repeat(64),number:1,name:'Stage'};
+  const b={id:'wireless:22222222-2222-4222-8222-222222222222',token:'b'.repeat(64),number:2,name:'Rear'};
+  const aid='wireless-audio:'+a.id,bid='wireless-audio:'+b.id;
+  // Migrate a pre-audio version profile with only a physical mic and saved cameras.
+  await fs.promises.writeFile(path.join(dir,'settings.json'),JSON.stringify({devices:{microphoneId:'board',wirelessCameras:[a,b]}}));
+  let {devices}=await store.load();
+  expect(devices.audioInputs).toEqual([
+   {id:'board',label:'Microphone',gain:1,muted:false},
+   {id:aid,label:'Camera 1 · Stage microphone',gain:1,muted:true},
+   {id:bid,label:'Camera 2 · Rear microphone',gain:1,muted:true}
+  ]);
+  Object.assign(devices.audioInputs[1],{gain:.4,muted:false,effects:{chain:[{id:'test-gain',type:'gain',makeup:-9,enabled:true}]}});
+  devices.wirelessCameras[0].name='Pulpit';devices.wirelessCameras[0].number=7;
+  await store.saveDevices(devices);
+  devices=(await createSettingsStore(dir,{isEncryptionAvailable:()=>true}).load()).devices;
+  expect(devices.audioInputs.find(x=>x.id===aid)).toMatchObject({label:'Camera 7 · Pulpit microphone',gain:.4,muted:false,effects:{chain:[{type:'gain',makeup:-9}]}});
+  devices.wirelessCameras=devices.wirelessCameras.filter(s=>s.id!==a.id);
+  await store.saveDevices(devices);
+  expect((await store.load()).devices.audioInputs.map(i=>i.id)).toEqual(['board',bid]);
+ }finally{await fs.promises.rm(dir,{recursive:true,force:true});}
+});
+
+test('wireless microphone slots are reserved independently of the twelve local input limit',async()=>{
+ const dir=await fs.promises.mkdtemp(path.join(os.tmpdir(),'stream-wireless-capacity-'));
+ try{
+  const store=createSettingsStore(dir,{isEncryptionAvailable:()=>true});
+  const cameras=Array.from({length:12},(_,i)=>({id:'wireless:11111111-1111-4111-8111-'+String(i).padStart(12,'0'),token:'a'.repeat(64),number:i+1,name:'Camera '+i}));
+  const audioInputs=Array.from({length:13},(_,i)=>({id:'local-'+i,label:'Local '+i,gain:.5,muted:false}));
+  audioInputs.push({id:'wireless-audio:'+cameras[11].id,label:'Old name',gain:.25,muted:false});
+  await store.saveDevices({audioInputs,wirelessCameras:cameras});
+  const {devices}=await store.load();
+  expect(devices.audioInputs).toHaveLength(24);
+  expect(devices.audioInputs.find(i=>i.id==='wireless-audio:'+cameras[11].id)).toMatchObject({gain:.25,muted:false});
+  expect(devices.audioInputs.filter(i=>i.id.startsWith('wireless-audio:'))).toHaveLength(12);
+ }finally{await fs.promises.rm(dir,{recursive:true,force:true});}
+});
