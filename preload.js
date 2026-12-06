@@ -1,6 +1,13 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('liturgiaStream', {
+  wirelessStatus:()=>ipcRenderer.invoke('wireless:status'),
+  wirelessStart:()=>ipcRenderer.invoke('wireless:start'),
+  wirelessConfigure:arg=>ipcRenderer.invoke('wireless:configure',arg),
+  wirelessSetSlots:slots=>ipcRenderer.invoke('wireless:slots',slots),
+  wirelessSignal:signal=>ipcRenderer.invoke('wireless:send',signal),
+  wirelessQr:url=>ipcRenderer.invoke('wireless:qr',url),
+  onWirelessSignal:cb=>{const listener=(_event,m)=>cb(m);ipcRenderer.on('wireless:signal',listener);return ()=>ipcRenderer.removeListener('wireless:signal',listener);},
   chooseVst:bundle=>ipcRenderer.invoke('vst:choose',bundle),
   startVst:(path,rate)=>ipcRenderer.invoke('vst:start',path,rate),
   processVst:(id,data)=>ipcRenderer.invoke('vst:block',id,data),
