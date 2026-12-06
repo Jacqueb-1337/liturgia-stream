@@ -268,6 +268,7 @@ function drawCustomLayer(ctx, layer) {
     if (layer.type === 'program' && incoming) rememberProgramFrame(layer,incoming);
     const source = incoming || (layer.type==='program' && layer.offlineMode==='preserve' ? offlineProgramImages.get(layer.id) : null) || (layer.type === 'camera' ?
       cameraForLayer(layer) : layer.type==='image'?imageCache.get(layer.imagePath):null);
+    if (!source && layer.type==='camera' && window.wirelessCameras?.is(layer.deviceId||selectedDevices.cameraId||cameraIds()[0])) {ctx.fillStyle='#000';ctx.fillRect(layer.x,layer.y,layer.width,layer.height);}
     if (!source && layer.type==='program' && layer.offlineMode==='placeholder' && layer.offlineText) {
       ctx.fillStyle='#ffffff';ctx.font='600 52px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
       ctx.fillText(layer.offlineText,layer.x+layer.width/2,layer.y+layer.height/2,layer.width-32);
@@ -1253,15 +1254,16 @@ window.liturgiaStream.getWorshipInstances().then(renderInstances);
 
 let cameraStream = null;
 async function refreshVideoDevices() {
-  if (!navigator.mediaDevices?.enumerateDevices) return;
-  const devices = await navigator.mediaDevices.enumerateDevices();
+  const devices = await navigator.mediaDevices?.enumerateDevices?.().catch(()=>[]) || [];
   const cameras = devices.filter((device) => device.kind === 'videoinput');
   const select = document.getElementById('video-device');
   const previous = select.value || selectedDevices.cameraId || '';
   select.replaceChildren(new Option(cameras.length ? 'Choose a camera' : 'No camera found', ''));
   for (const device of cameras) select.add(new Option(device.label || 'Camera', device.deviceId));
-  if (cameras.some((device) => device.deviceId === previous)) select.value = previous;renderMediaDeviceLists();renderLayerCameraDevice(selectedLayer());
-  document.getElementById('video-message').textContent = cameras.length
+  window.wirelessCameras?.addOptions(select);
+  if ([...select.options].some(o=>o.value===previous)) select.value = previous;renderMediaDeviceLists();renderLayerCameraDevice(selectedLayer());
+  const wirelessCount=selectedDevices.wirelessCameras?.length||0;
+  document.getElementById('video-message').textContent = wirelessCount ? cameras.length+' local / '+wirelessCount+' wireless camera(s)' : cameras.length
     ? `${cameras.length} camera ${cameras.length === 1 ? 'device' : 'devices'} found.`
     : 'No camera found. Connect a webcam or capture card, then refresh.';
 }
@@ -1547,6 +1549,7 @@ async function loadStreamConfig() {
   try {
     const config = await refreshDestinationList();
     selectedDevices = config.devices || selectedDevices;renderMediaDeviceLists();
+    void window.wirelessCameras?.initialize();
     const output=config.output||{};setCanvasFormat(output);
     scenes=Array.isArray(config.scenes)?config.scenes.map(s=>isBuiltinScene(s)&&!s.custom?defaultEditableScene(s.id):s):[];
     document.getElementById("restream-auto-restore").checked=config.restreamAutoRestore===true;
@@ -1644,6 +1647,7 @@ function updateStreamElapsed() {
 }
 
 async function ensureCameraReady() {
+  if(window.wirelessCameras?.is(selectedDevices.cameraId))return;
   if (cameraStream) return;
   if (!selectedDevices.cameraId) throw new Error('Choose a camera on the Video Devices tab first.');
   cameraStream = await navigator.mediaDevices.getUserMedia({
@@ -2649,11 +2653,14 @@ document.getElementById('match-source-format').onclick=()=>{
 var cameraCaptures;
 function cameraIds(){return [...new Set([selectedDevices.cameraId,...(selectedDevices.cameraIds||[])].filter(Boolean))];}
 function cameraForLayer(layer){
- const id=layer.deviceId||selectedDevices.cameraId||cameraIds()[0],v=cameraCaptures?.get(id)?.video;
+ const id=layer.deviceId||selectedDevices.cameraId||cameraIds()[0];
+ if(window.wirelessCameras?.is(id))return window.wirelessCameras.video(id);
+ const v=cameraCaptures?.get(id)?.video;
  return v?.readyState>=2?v:(!layer.deviceId||layer.deviceId===selectedDevices.cameraId)&&cameraStream&&sceneCameraPreview.readyState>=2?sceneCameraPreview:null;
 }
 async function openCameraInput(id){
  if(!id)throw Error('Choose a camera device first.');
+ if(window.wirelessCameras?.is(id))return {stream:window.wirelessCameras.video(id)?.srcObject||null};
  cameraCaptures ||= new Map();
  const old=cameraCaptures.get(id);if(old)return old.promise;
  const entry={};cameraCaptures.set(id,entry);
