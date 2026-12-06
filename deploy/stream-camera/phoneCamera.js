@@ -2,6 +2,20 @@
 const $=id=>document.getElementById(id),status=text=>$('status').textContent=text;
 const pair=new URLSearchParams(location.hash.slice(1)),id=pair.get('id'),key=pair.get('token');
 let stream,pc,session,retry,timer,desired=false,generation=0,wakeLock,attempts=0;
+// Only store camera preferences, never the pairing token. Each slot has its
+// own settings on this device; unavailable storage must not prevent capture.
+const preferenceKey='liturgia-phone-camera-preferences:'+(/^[a-f0-9]{64}$/.test(id||'')?id:'default');
+function loadPreferences(){
+ try{
+  const p=JSON.parse(localStorage.getItem(preferenceKey)||'{}');
+  if(['environment','user'].includes(p.facing))$('facing').value=p.facing;
+  if(['480','720','1080'].includes(p.quality))$('quality').value=p.quality;
+  $('microphone').checked=p.microphone===true;
+ }catch{}
+}
+function savePreferences(){
+ try{localStorage.setItem(preferenceKey,JSON.stringify({facing:$('facing').value,quality:$('quality').value,microphone:$('microphone').checked}));}catch{}
+}
 async function rpc(op,extra={},keepalive=false){const r=await fetch('signal.php',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,key,op,...extra}),cache:'no-store',credentials:'omit',signal:keepalive?undefined:AbortSignal.timeout(10000),keepalive});const v=await r.json();if(!r.ok)throw Object.assign(Error(v.error||'Signaling unavailable'),{status:r.status});return v;}
 function gathering(peer){return new Promise(resolve=>{if(peer.iceGatheringState==='complete')return resolve();const finish=()=>{clearTimeout(t);peer.removeEventListener('icegatheringstatechange',change);resolve();},change=()=>{if(peer.iceGatheringState==='complete')finish();},t=setTimeout(finish,5000);peer.addEventListener('icegatheringstatechange',change);});}
 function closePeer(){clearTimeout(timer);if(pc){pc.onconnectionstatechange=null;pc.close();pc=null;}const old=session;session=null;return old?rpc('leave',{session:old},true).catch(()=>{}):Promise.resolve();}
@@ -27,7 +41,7 @@ function handleError(e){if(e.status===403){stop();status('Pairing link invalid o
 async function start(){
  if(desired)return;if(!id||!key){status('Scan a camera QR code in Liturgia Stream.');return;}
  if(!navigator.mediaDevices?.getUserMedia){status('Camera access requires trusted HTTPS.');return;}
- desired=true;attempts=0;$('start').disabled=true;$('stop').disabled=false;$('facing').disabled=$('quality').disabled=$('microphone').disabled=true;const g=++generation;
+ savePreferences();desired=true;attempts=0;$('start').disabled=true;$('stop').disabled=false;$('facing').disabled=$('quality').disabled=$('microphone').disabled=true;const g=++generation;
  try{const h=Number($('quality').value),media=await navigator.mediaDevices.getUserMedia({audio:$('microphone').checked?{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:1}}:false,video:{facingMode:{ideal:$('facing').value},height:{ideal:h},width:{ideal:Math.round(h*16/9)},frameRate:{ideal:30,max:30}}});
  if(!desired||g!==generation){media.getTracks().forEach(t=>t.stop());return;}
  stream=media;$('preview').srcObject=new MediaStream(stream.getVideoTracks());for(const t of stream.getVideoTracks())t.onended=()=>{stop();status('Camera stopped. Tap Connect to resume.');};
@@ -35,5 +49,5 @@ async function start(){
  }catch(e){if(g===generation){stop();status(e.message);}}
 }
 function stop(){desired=false;generation++;clearTimeout(retry);void closePeer();stream?.getTracks().forEach(t=>t.stop());stream=null;$('preview').srcObject=null;wakeLock?.release().catch(()=>{});wakeLock=null;$('start').disabled=false;$('stop').disabled=true;$('facing').disabled=$('quality').disabled=$('microphone').disabled=false;status('Disconnected. The camera slot is saved in Stream.');}
-$('microphone').checked=false;$('start').onclick=start;$('stop').onclick=stop;window.addEventListener('pagehide',stop);document.addEventListener('visibilitychange',async()=>{if(desired&&document.visibilityState==='visible'){try{wakeLock=await navigator.wakeLock?.request('screen');}catch{}}});
+loadPreferences();for(const name of ['facing','quality','microphone'])$(name).addEventListener('change',savePreferences);$('start').onclick=start;$('stop').onclick=stop;window.addEventListener('pagehide',stop);document.addEventListener('visibilitychange',async()=>{if(desired&&document.visibilityState==='visible'){try{wakeLock=await navigator.wakeLock?.request('screen');}catch{}}});
 if(id&&key)rpc('info').then(v=>{$('slot').textContent='Camera '+v.number+' · '+v.name;status(v.busy?'Camera already in use.':'Ready to connect.');}).catch(e=>status(e.message+' — open Stream and tap Connect to retry.'));
