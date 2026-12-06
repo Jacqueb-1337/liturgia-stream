@@ -213,7 +213,7 @@ function applyScene() {
        (layer.offlineMode==='preserve' && offlineProgramImages.get(layer.id)) ||
        (layer.offlineMode==='placeholder' && layer.offlineText)))
     : !!programFrame);
-  const hasCamera=scene.custom?scene.layers.some(l=>l.visible&&l.type==='camera'&&cameraForLayer(l)):sceneHasSource(scene,'camera')&&!!cameraStream;void syncSceneCameras(scene);
+  const hasCamera=scene.custom?scene.layers.some(l=>l.visible&&l.type==='camera'&&(cameraForLayer(l)||window.wirelessCameras?.find(l.deviceId||selectedDevices.cameraId||cameraIds()[0]))):sceneHasSource(scene,'camera')&&!!cameraStream;void syncSceneCameras(scene);
   const hasOther = scene.custom && scene.layers.some((layer) => layer.visible && (layer.type === 'text' || layer.type === 'widgets' && !!programReceivers.get(layer.id)?.frame || (layer.type === 'image' && imageCache.get(layer.imagePath)?.complete)));
   preview.hidden = !programTransition && !hasProgram && !hasCamera && !hasOther;
   sceneCameraPreview.hidden = true;
