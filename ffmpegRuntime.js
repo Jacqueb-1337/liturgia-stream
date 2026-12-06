@@ -2,6 +2,7 @@
 
 const { execFile } = require('child_process');
 const path = require('path');
+const fs = require('fs');
 
 const ENCODER_PREFERENCE = [
   { id: 'h264_nvenc', label: 'NVIDIA NVENC' },
@@ -49,6 +50,17 @@ function executableCandidates(options = {}) {
   // process. Prefer the actual binary so stopping one publisher stops it fully.
   if (platform === 'win32' && options.chocolateyRoot)
     candidates.push(path.join(options.chocolateyRoot, 'lib', 'ffmpeg', 'tools', 'ffmpeg', 'bin', binaryName));
+  if (platform === 'win32' && options.localAppData) {
+    const packages = path.join(options.localAppData,'Microsoft','WinGet','Packages');
+    const list=options.readDirectory||((dir)=>fs.readdirSync(dir,{withFileTypes:true}));
+    const dirs=dir=>{try{return list(dir).filter(e=>e.isDirectory()).map(e=>e.name).sort().reverse();}catch{return [];}};
+    for(const name of dirs(packages).filter(n=>/^Gyan\.FFmpeg(?:\.Essentials)?_/i.test(n))){
+      const root=path.join(packages,name);
+      for(const folder of dirs(root).filter(n=>/^ffmpeg-/i.test(n)))candidates.push(path.join(root,folder,'bin',binaryName));
+      candidates.push(path.join(root,'bin',binaryName),path.join(root,binaryName));
+    }
+    candidates.push(path.join(options.localAppData,'Microsoft','WinGet','Links',binaryName));
+  }
   candidates.push(binaryName);
   return [...new Set(candidates)];
 }
@@ -194,9 +206,11 @@ async function verifyRuntimeEncoders(result, execFileImpl = execFile) {
 
 function probeFirstAvailable(candidates, execFileImpl = execFile, verify = false) {
   return new Promise(async (resolve) => {
+    let installedError=null;
     for (const candidate of candidates) {
       let result = await runEncoderProbe(candidate, execFileImpl);
-      if(verify&&result.available&&result.encoder)result=await verifyRuntimeEncoders(result,execFileImpl);
+      if(result.available&&!result.encoder)installedError=result.error;
+      if(verify&&result.available&&result.encoder){result=await verifyRuntimeEncoders(result,execFileImpl);if(!result.available)installedError=result.error;}
       if (result.available && result.encoder) {
         resolve(result);
         return;
@@ -207,7 +221,7 @@ function probeFirstAvailable(candidates, execFileImpl = execFile, verify = false
       executablePath: null,
       encoder: null,
       supported: [],
-      error: 'FFmpeg was not found. Install the FFmpeg runtime or include it with Liturgia Stream.'
+      error: installedError || 'FFmpeg was not found. On Windows, run winget install --id Gyan.FFmpeg --exact, then retry. On macOS or Linux, install FFmpeg using your package manager.'
     });
   });
 }

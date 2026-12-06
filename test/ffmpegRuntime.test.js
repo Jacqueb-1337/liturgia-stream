@@ -170,3 +170,20 @@ test('runtime verification excludes compiled encoders that cannot initialize',as
  expect(selectStreamingEncoder(checked,'auto')).toBe('h264_amf');
  expect(()=>selectStreamingEncoder(checked,'h264_nvenc')).toThrow('not available');
 });
+
+test('finds the real WinGet FFmpeg executable without refreshing PATH',()=>{
+ const root=path.join('C:','Users','Operator','AppData','Local');
+ const packages=path.join(root,'Microsoft','WinGet','Packages'),pkg=path.join(packages,'Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe');
+ const entries=names=>names.map(name=>({name,isDirectory:()=>true}));
+ const readDirectory=dir=>dir===packages?entries(['Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe','unrelated']):dir===pkg?entries(['ffmpeg-9.1-full_build']):[];
+ const candidates=executableCandidates({platform:'win32',localAppData:root,readDirectory});
+ expect(candidates[0]).toBe(path.join(pkg,'ffmpeg-9.1-full_build','bin','ffmpeg.exe'));
+ expect(candidates).toContain(path.join(root,'Microsoft','WinGet','Links','ffmpeg.exe'));
+ expect(candidates.at(-1)).toBe('ffmpeg.exe');
+});
+test('preserves encoder initialization error instead of claiming FFmpeg is missing',async()=>{
+ const exec=(_file,args,_options,cb)=>args.includes('-encoders')?cb(null,' V..... libx264 H.264',''):cb(Error('encoder failed'),'','');
+ const result=await probeFirstAvailable(['ffmpeg.exe'],exec,true);
+ expect(result.available).toBe(false);
+ expect(result.error).toMatch(/no H.264 encoder could initialize/);
+});
