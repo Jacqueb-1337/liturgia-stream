@@ -354,7 +354,11 @@ app.whenReady().then(() => {
   ipcMain.handle('stream:restream:unlink',async()=>{
     await outputManager.stop('restream-account');await restream.unlink();restreamMonitor.reset();recovery.reset();return settingsStore.deleteDestination('restream-account');
   });
-  ipcMain.handle('stream:restream:dashboard', (_event, page,id) => openWebWindow(page === 'facebook-privacy' ? 'https://www.facebook.com/settings?tab=business_tools' : page === 'signup' ? 'https://restream.io/signup' : page === 'chat' ? 'https://chat.restream.io/' : page === 'channels' ? 'https://app.restream.io/channels' : 'https://app.restream.io/home',{parent:mainWindow,label:page==='channels'?restreamMonitor.snapshot().channels.find(c=>c.id===id)?.displayName:undefined}));
+  ipcMain.handle('stream:restream:dashboard', async (_event, page,id) => {
+    const target=require('./webWindow').restreamPageTarget(page);
+    if(target.external){await require('electron').shell.openExternal(target.url);return true;}
+    return openWebWindow(target.url,{parent:mainWindow});
+  });
   ipcMain.handle('stream:encoder:info', async () => {
     let renderingAdapter=null;
     try {
