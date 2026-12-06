@@ -1552,7 +1552,7 @@ async function loadEncoderInfo() {
 async function loadStreamConfig() {
   try {
     const config = await refreshDestinationList();
-    selectedDevices = config.devices || selectedDevices;renderMediaDeviceLists();
+    selectedDevices = config.devices || selectedDevices;reconcileWirelessAudioSlots();renderMediaDeviceLists();
     void window.wirelessCameras?.initialize();
     const output=config.output||{};setCanvasFormat(output);
     scenes=Array.isArray(config.scenes)?config.scenes.map(s=>isBuiltinScene(s)&&!s.custom?defaultEditableScene(s.id):s):[];
@@ -2700,8 +2700,12 @@ document.getElementById('layer-camera-device').onchange=async e=>{
 window.addEventListener('beforeunload',()=>{for(const c of cameraCaptures?.values()||[])c.stream?.getTracks().forEach(t=>t.stop());});
 
 function audioInputs(){
- if(!Array.isArray(selectedDevices.audioInputs))selectedDevices.audioInputs=selectedDevices.microphoneId?[{id:selectedDevices.microphoneId,label:'Microphone',gain:1,muted:false}]:[];
+ if(!Array.isArray(selectedDevices.audioInputs))selectedDevices.audioInputs=selectedDevices.microphoneId&&!window.streamWirelessAudioSlots.isAudio(selectedDevices.microphoneId)?[{id:selectedDevices.microphoneId,label:'Microphone',gain:1,muted:false}]:[];
  return selectedDevices.audioInputs;
+}
+function reconcileWirelessAudioSlots(){
+ selectedDevices.audioInputs=window.streamWirelessAudioSlots.reconcile(audioInputs(),selectedDevices.wirelessCameras);
+ if(!selectedDevices.audioInputs.some(i=>i.id===selectedDevices.microphoneId))selectedDevices.microphoneId=selectedDevices.audioInputs[0]?.id||'';
 }
 function deviceLabel(select,id,fallback){return Array.from(document.getElementById(select).options).find(o=>o.value===id)?.text||fallback;}
 function renderMediaDeviceLists(){renderMixer();window.deviceCards?.refresh();}
@@ -2714,15 +2718,15 @@ async function addVideoDevice(id){
 };
 async function addAudioDevice(id){
  if(!id||audioInputs().some(i=>i.id===id))return;
- if(audioInputs().length>=12){document.getElementById('audio-message').textContent='Maximum 12 audio inputs.';return;}
+ if(window.streamWirelessAudioSlots.isAudio(id))return;
+ if(audioInputs().filter(i=>!window.streamWirelessAudioSlots.isAudio(i.id)).length>=12){document.getElementById('audio-message').textContent='Maximum 12 local audio inputs.';return;}
  const input={id,label:deviceLabel('audio-device',id,'Microphone'),gain:1,muted:!!window.wirelessCameras?.isAudio(id)};audioInputs().push(input);
  selectedDevices.microphoneId=audioInputs()[0]?.id||'';
  try{if(outputAudioContext&&mixMaster)await attachAudioInput(input);}catch(e){selectedDevices.audioInputs=audioInputs().filter(i=>i.id!==id);selectedDevices.microphoneId=audioInputs()[0]?.id||'';document.getElementById('audio-message').textContent=e.message;return;}
  await saveDeviceSelections();renderMediaDeviceLists();
 };
-function registerWirelessAudioInput(id,label){
- let input=audioInputs().find(i=>i.id===id);
- if(!input){if(audioInputs().length>=12){document.getElementById('audio-message').textContent='Phone microphone not added: maximum 12 audio inputs.';return;}input={id,label,gain:1,muted:true};audioInputs().push(input);selectedDevices.microphoneId=audioInputs()[0]?.id||'';void saveDeviceSelections();renderMediaDeviceLists();}
+function registerWirelessAudioInput(id){
+ // The channel is created with its camera, not with the incoming media track.
  wirelessAudioChanged(id);
 }
 function wirelessAudioChanged(id){
@@ -2737,6 +2741,7 @@ async function resolveAudioInputStream(id){
  return {stream:shared?audioStream:await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:id}},video:false}),shared:!!shared};
 }
 async function removeAudioInput(id){
+ if(window.streamWirelessAudioSlots.isAudio(id)){document.getElementById('audio-message').textContent='This microphone belongs to a saved wireless camera. Mute it, or remove its camera to delete it.';return;}
  selectedDevices.audioInputs=audioInputs().filter(i=>i.id!==id);selectedDevices.microphoneId=audioInputs()[0]?.id||'';
  detachAudioInput(id);await saveDeviceSelections();renderMediaDeviceLists();
 }
