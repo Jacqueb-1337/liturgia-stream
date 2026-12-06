@@ -7,9 +7,15 @@
  const slots=()=>selectedDevices.wirelessCameras||[];
  const find=id=>slots().find(s=>s.id===id);
  const label=s=>'Camera '+s.number+' · '+s.name;
+ const audioId=id=>'wireless-audio:'+id;
+ const isAudio=id=>typeof id==='string'&&id.startsWith('wireless-audio:wireless:');
+ const cameraId=id=>id.slice('wireless-audio:'.length);
+ const audioLabel=s=>label(s)+' microphone';
+ function audio(id){const p=peers.get(cameraId(id));return p?.audio?.getAudioTracks().some(t=>t.readyState==='live')?p.audio:null;}
+ function addAudioOptions(select){for(const s of slots())select.add(new Option(audioLabel(s),audioId(s.id)));}
  function state(id){const p=peers.get(id);return p?.video?.readyState>=2&&p.pc.connectionState==='connected'&&p.stream?.getVideoTracks().some(t=>t.readyState==='live'&&!t.muted)?'Connected':'Awaiting connection';}
  function video(id){return state(id)==='Connected'?peers.get(id).video:null;}
- function close(id,session){const p=peers.get(id);if(!p||session&&p.session!==session)return;peers.delete(id);clearTimeout(p.deadline);p.pc.onconnectionstatechange=null;p.pc.close();p.stream?.getTracks().forEach(t=>t.stop());if(p.video)p.video.srcObject=null;const preview=$('camera-preview');if(preview.srcObject===p.stream){preview.srcObject=null;preview.hidden=true;}window.deviceCards?.refresh();applyScene();}
+ function close(id,session){const p=peers.get(id);if(!p||session&&p.session!==session)return;peers.delete(id);clearTimeout(p.deadline);p.pc.onconnectionstatechange=null;p.pc.close();p.stream?.getTracks().forEach(t=>t.stop());p.audio?.getTracks().forEach(t=>t.stop());wirelessAudioChanged(audioId(id));if(p.video)p.video.srcObject=null;const preview=$('camera-preview');if(preview.srcObject===p.stream){preview.srcObject=null;preview.hidden=true;}window.deviceCards?.refresh();applyScene();}
  function gathering(peer){return new Promise(resolve=>{if(peer.iceGatheringState==='complete')return resolve();const finish=()=>{clearTimeout(t);peer.removeEventListener('icegatheringstatechange',change);resolve();},change=()=>{if(peer.iceGatheringState==='complete')finish();},t=setTimeout(finish,5000);peer.addEventListener('icegatheringstatechange',change);});}
  api.onWirelessSignal(async m=>{
   if(m.type==='disconnect'){close(m.id,m.session);return;}
@@ -19,11 +25,11 @@
   function update(){if(peers.get(m.id)!==p)return;window.deviceCards?.refresh();applyScene();}
   function fail(){if(peers.get(m.id)!==p)return;close(m.id,m.session);void api.wirelessSignal({type:'disconnect',id:m.id,session:m.session});}
   p.deadline=setTimeout(fail,25000);pc.onconnectionstatechange=()=>{if(['failed','closed','disconnected'].includes(pc.connectionState))fail();else{if(pc.connectionState==='connected')clearTimeout(p.deadline);update();}};
-  pc.ontrack=e=>{if(e.track.kind!=='video'){e.track.stop();return;}p.stream=new MediaStream([e.track]);const v=document.createElement('video');v.autoplay=true;v.muted=true;v.playsInline=true;v.srcObject=p.stream;p.video=v;v.onloadeddata=update;e.track.onmute=e.track.onunmute=update;e.track.onended=fail;void v.play().catch(()=>{});update();};
+  pc.ontrack=e=>{if(peers.get(m.id)!==p){e.track.stop();return;}if(e.track.kind==='audio'){if(p.audio){e.track.stop();return;}p.audio=new MediaStream([e.track]);const aid=audioId(m.id);e.track.onended=()=>{if(peers.get(m.id)!==p)return;p.audio=null;wirelessAudioChanged(aid);};registerWirelessAudioInput(aid,audioLabel(find(m.id)));return;}if(e.track.kind!=='video'){e.track.stop();return;}p.stream=new MediaStream([e.track]);const v=document.createElement('video');v.autoplay=true;v.muted=true;v.playsInline=true;v.srcObject=p.stream;p.video=v;v.onloadeddata=update;e.track.onmute=e.track.onunmute=update;e.track.onended=fail;void v.play().catch(()=>{});update();};
   try{await pc.setRemoteDescription({type:'offer',sdp:m.sdp});await pc.setLocalDescription(await pc.createAnswer());await gathering(pc);if(peers.get(m.id)===p)await api.wirelessSignal({type:'answer',id:m.id,session:m.session,sdp:pc.localDescription.sdp});}catch(e){fail();message('Wireless camera: '+e.message);}
  });
  async function sync(){server=await api.wirelessSetSlots(slots());return server;}
- async function initialize(){let error;try{await sync();server=await api.wirelessStart();}catch(e){error=e;}await refreshVideoDevices();if(error)message('Wireless camera server: '+error.message);}
+ async function initialize(){let error;try{await sync();server=await api.wirelessStart();}catch(e){error=e;}await refreshVideoDevices();await refreshAudioDevices();if(error)message('Wireless camera server: '+error.message);}
  function addOptions(select){for(const s of slots())select.add(new Option(label(s),s.id));}
  function make(tag,text){const el=document.createElement(tag);if(text)el.textContent=text;return el;}
  function field(form,name,value='',type='text'){const l=make('label',name),input=make('input');input.type=type;input.value=value;input.required=true;l.append(input);form.append(l);return input;}
@@ -34,7 +40,7 @@
   let n=1;while(slots().some(s=>s.number===n))n++;
   const number=field(f,'Camera number',existing?.number||n,'number');number.min=1;number.max=999;number.step=1;
   const name=field(f,'Camera name',existing?.name||'Camera '+n);name.maxLength=80;
-  actions('Save',async()=>{const num=Number(number.value);if(slots().some(s=>s.number===num&&s.id!==id))throw Error('That camera number is already assigned.');if(!existing&&(slots().length>=12||cameraIds().length>=12))throw Error('Maximum 12 video inputs.');const s={id:existing?.id||'wireless:'+crypto.randomUUID(),token:existing?.token||token(),number:num,name:name.value.trim()};if(!s.name)throw Error('Enter a name.');const old=structuredClone(selectedDevices);selectedDevices.wirelessCameras=[...slots().filter(x=>x.id!==s.id),s];selectedDevices.cameraIds=[...new Set([...cameraIds(),s.id])];if(!selectedDevices.cameraId)selectedDevices.cameraId=s.id;if(!await saveDeviceSelections()){selectedDevices=old;throw Error('Could not save camera.');}await sync();await refreshVideoDevices();applyScene();if(!existing){if(server.url)message('Camera saved. Use its QR code to connect a phone.');else message('Camera saved. Open Wireless camera setup to enable pairing.');}});
+  actions('Save',async()=>{const num=Number(number.value);if(slots().some(s=>s.number===num&&s.id!==id))throw Error('That camera number is already assigned.');if(!existing&&(slots().length>=12||cameraIds().length>=12))throw Error('Maximum 12 video inputs.');const s={id:existing?.id||'wireless:'+crypto.randomUUID(),token:existing?.token||token(),number:num,name:name.value.trim()};if(!s.name)throw Error('Enter a name.');const old=structuredClone(selectedDevices);selectedDevices.wirelessCameras=[...slots().filter(x=>x.id!==s.id),s];selectedDevices.cameraIds=[...new Set([...cameraIds(),s.id])];if(!selectedDevices.cameraId)selectedDevices.cameraId=s.id;const input=audioInputs().find(i=>i.id===audioId(s.id));if(input)input.label=audioLabel(s);if(!await saveDeviceSelections()){selectedDevices=old;throw Error('Could not save camera.');}await sync();await refreshVideoDevices();await refreshAudioDevices();applyScene();if(!existing){if(server.url)message('Camera saved. Use its QR code to connect a phone.');else message('Camera saved. Open Wireless camera setup to enable pairing.');}});
  }
  async function configure(){
   server=await api.wirelessStatus();if(server.hosted){const {f,actions}=modal('Phone camera pairing');f.append(make('p','Phone camera pages use trusted Liturgia HTTPS. No certificate installation is needed. The phone and Stream need internet for pairing and must share a network for direct video.'));actions('Done',async()=>{});return;}const {f,actions}=modal('Wireless camera HTTPS setup');
@@ -66,9 +72,9 @@
   const copy=make('button','Copy pairing link');copy.type='button';copy.className='button secondary';copy.onclick=()=>{input.select();document.execCommand('copy');};f.append(copy);
   actions('Done',async()=>{});
  }
- async function remove(id){const old=structuredClone(selectedDevices);selectedDevices.wirelessCameras=slots().filter(s=>s.id!==id);selectedDevices.cameraIds=cameraIds().filter(x=>x!==id);if(selectedDevices.cameraId===id)selectedDevices.cameraId=selectedDevices.cameraIds[0]||'';if(!await saveDeviceSelections()){selectedDevices=old;throw Error('Could not save removal.');}close(id);await sync();await refreshVideoDevices();}
+ async function remove(id){const old=structuredClone(selectedDevices);selectedDevices.wirelessCameras=slots().filter(s=>s.id!==id);selectedDevices.cameraIds=cameraIds().filter(x=>x!==id);selectedDevices.audioInputs=audioInputs().filter(x=>x.id!==audioId(id));selectedDevices.microphoneId=selectedDevices.audioInputs[0]?.id||'';if(selectedDevices.cameraId===id)selectedDevices.cameraId=selectedDevices.cameraIds[0]||'';if(!await saveDeviceSelections()){selectedDevices=old;throw Error('Could not save removal.');}close(id);wirelessAudioChanged(audioId(id));await sync();await refreshVideoDevices();await refreshAudioDevices();}
  async function rotate(id){if(!await confirmAction('Revoke the current QR code and bookmarked link?','Revoke link'))return;const s=find(id);if(!s)return;const old=s.token;s.token=token();if(!await saveDeviceSelections()){s.token=old;return;}close(id);await sync();await pair(id);}
- window.wirelessCameras={is,find,label,state,video,addOptions,initialize,edit,pair,remove,rotate,configure};
+ window.wirelessCameras={is,find,label,state,video,addOptions,isAudio,audioId,audioLabel,audio,addAudioOptions,initialize,edit,pair,remove,rotate,configure};
  $('wireless-camera-setup').onclick=()=>void configure().catch(e=>message(e.message));
  window.addEventListener('beforeunload',()=>{for(const p of peers.values())p.pc.close();});
 })();
