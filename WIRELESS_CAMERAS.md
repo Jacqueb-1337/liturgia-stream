@@ -1,25 +1,28 @@
 # Wireless phone cameras
 
-Liturgia Stream hosts a local HTTPS phone camera page and receives video directly with WebRTC. No cloud service, phone application, or internet connection is required after onboarding.
+Liturgia Stream uses the trusted HTTPS camera page on the Liturgia API for pairing and signaling, then receives video directly over WebRTC. There is no phone app, certificate installation, or cloud video relay.
 
 ## Create a camera
 1. Open Video Devices, press +, and select Add wireless camera.
 2. Give the slot a number and name. Add a Camera layer to a scene and select the slot in its camera-device menu.
-3. In Wireless camera setup, select the LAN interface shared with the phones. Reserve this address in your router (or enter a stable DNS hostname resolving to it).
-4. Generate a local certificate, or import a PEM server certificate/chain and matching key already trusted by the phones. If using the local certificate, export the public CA certificate and transfer it to the phone using a trusted channel. Never share the server-key.pem file.
-5. Android: install the exported CA certificate in the device's security/certificate settings. iOS: install the certificate profile and enable full trust in Settings > General > About > Certificate Trust Settings. Device administration policy may prevent adding a CA. Only trust a certificate you generated yourself; remove it when no longer needed.
-6. In Stream, click the QR icon on the camera slot. Scan using the phone camera, open the link in the browser, grant camera permission, choose front/rear and quality, and connect. Bookmark the page to reconnect later.
+3. Connect the phone and Stream computer to the same reachable local network, with internet access for the hosted signaling API.
+4. Click the QR icon on the saved camera slot, scan it with the phone camera, and open the link. Grant camera permission, choose front/rear and quality, then connect. Bookmark the page to reconnect later.
 
 ## Operating
-- Camera slots are saved independently from connected phones. A disconnected camera renders black and remains available in scenes. Reconnecting resumes the same layer without restarting the output.
+- Camera slots are saved independently of connected phones. A disconnected camera renders black and remains available in scenes. Reconnecting resumes the same layer without restarting the output.
+- The API exchanges authenticated WebRTC session descriptions and short-lived session state; media is sent directly to Stream. No TURN relay is configured. Internet connectivity is required for pairing and ongoing signaling; direct connections require reachable network peers.
 - Phone audio is never captured. Use your regular audio inputs.
 - A pairing link is a private credential. Do not share it outside your team. Use the key icon to revoke the current link and disconnect its publisher. Each slot permits one phone at a time.
-- The actual camera resolution and latency depend on phone capabilities, Wi-Fi quality and browser negotiation. Keep the phone page visible and the phone awake. A browser may suspend camera access while backgrounded or locked.
-- Allow incoming local/private-network traffic for Stream if prompted by the firewall. TCP 8765 serves the camera page and signaling; WebRTC negotiates local UDP media ports. Do not port-forward or expose the listener to the internet. Guest network isolation can prevent peer connections.
-- The generated local server certificate lasts 365 days. Its root signing key is discarded, so renewing requires a new certificate and one-time phone trust setup. An imported trusted certificate is an alternative. Changing the hostname/IP or revoking a link can invalidate bookmarks.
+- Actual resolution and latency depend on phone capabilities, Wi-Fi quality and browser negotiation. Keep the phone page visible and the phone awake. A browser may suspend camera access while backgrounded or locked.
+- Allow local/private-network traffic for Stream if prompted by the firewall. WebRTC negotiates local media ports. Guest network isolation may prevent peer connections.
 - No system-level virtual webcam driver is installed; these sources exist inside Liturgia Stream.
 
-## Release verification
-Run `npm ci`, `npm run check`, `npm test`, and `npx electron devtools/wirelessCameraSmoke.js`. The isolated smoke test creates a temporary Stream profile and camera certificate, uses a fake Chromium camera, verifies actual received video and scene routing, and disconnects/reconnects the same slot. It does not install a CA or change the operator's configuration.
+## Hosted deployment
+The `deploy/stream-camera` directory is served at `https://apiliturgia.jacqueb.me/stream-camera/`. The server requires PHP and PDO SQLite, and stores temporary signaling state outside the document root. The application maintains its own private host identity and per-slot pairing credentials.
 
-Before deploying to a church, confirm real Android Chrome and iPhone Safari camera access, certificate installation, multiple simultaneous devices, and recovery over the church Wi-Fi.
+## Verification
+Run `npm ci`, `npm run check`, `npm test`, and `npx electron devtools/wirelessCameraHostedSmoke.js`. The hosted smoke test creates an isolated Stream profile, verifies registration and QR generation, sends a fake Chromium camera through the real hosted HTTPS signaling service into a scene, disconnects and reconnects, then removes its test slot.
+
+The separate local TLS smoke test (`npx electron devtools/wirelessCameraSmoke.js`) exercises the development-only local HTTPS transport. It does not install a CA or modify the operator's settings.
+
+Before church deployment, confirm physical Android Chrome and iPhone Safari camera permissions, multiple simultaneous devices, and recovery on the church Wi-Fi.
