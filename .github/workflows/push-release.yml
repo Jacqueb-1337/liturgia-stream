@@ -136,6 +136,7 @@ jobs:
           echo "Files to upload: ${files_to_upload[*]}"
           failures=()
           for file in "${files_to_upload[@]}"; do
+            case "$(basename "$file")" in builder-debug.yml|builder-effective-config.yaml|builder-effective-config.yml) continue ;; esac
             if [ -f "$file" ]; then
               echo "Uploading $file..."
               gh release upload "$TAG" "$file" --clobber --repo "$REPO" || failures+=("$file")
