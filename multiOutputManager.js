@@ -185,7 +185,7 @@ class MultiOutputManager extends EventEmitter {
       if(this.encoder!==child||this.stopRequested)return;
       const str = String(chunk);
       if (/error|failed|invalid|warning|frame=|fps=|bitrate=/i.test(str)) this.diagnostic('encoder-stderr',{pid:child.pid,text:sanitize(str)});
-      if (/error|failed|invalid|no capable devices|cannot load/i.test(str)) errorText = sanitize(str);
+      if (/error|failed|invalid|no capable devices|cannot load/i.test(str)) errorText = sanitize(errorText+'\n'+str);
       this.progressBuffer += str;
       const lines = this.progressBuffer.split(/[\r\n]+/);
       this.progressBuffer = (lines.pop() || "").slice(-1024);
