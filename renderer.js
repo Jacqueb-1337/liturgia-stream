@@ -2831,7 +2831,7 @@ function updateMixerMeters(){
  for(const row of document.querySelectorAll('#audio-mixer-channels .mixer-channel')){
   const id=row.dataset.meterId,meter=id==='master'?mixProtection?.meter:mixInputs?.get(id)?.meter;
   const db=readMixPeak(meter),el=row.querySelector('.mixer-level'),label=row.querySelector('.mixer-db');
-  el.value=Math.min(0,db);row.style.setProperty('--meter-level',Math.max(0,Math.min(100,(db+60)/60*100))+'%');label.textContent=!meter?(window.wirelessCameras?.isAudio(id)&&!window.wirelessCameras.audio(id)?'Phone mic offline':mixMaster&&id!=='master'?'Unavailable - retrying':'Inactive'):db<=-60?'No signal':db.toFixed(1)+' dBFS';
+  el.value=Math.min(0,db);row.style.setProperty('--meter-level',Math.max(0,Math.min(100,(db+60)/60*100))+'%');label.textContent=!meter?(window.wirelessCameras?.isAudio(id)&&!window.wirelessCameras.audio(id)?window.wirelessCameras.audioState(id):mixMaster&&id!=='master'?'Unavailable - retrying':'Inactive'):db<=-60?'No signal':db.toFixed(1)+' dBFS';
   row.classList.toggle('mixer-overload',db>=0);
   const status=row.querySelector('.vst-status'),rack=id==='master'?mixMasterRack:mixInputs?.get(id)?.rack,fx=id==='master'?selectedDevices.masterEffects:audioInputs().find(i=>i.id===id)?.effects;
   row.querySelector('.audio-effects')?.renderVstParameters?.(rack?.getParameters()||[]);
