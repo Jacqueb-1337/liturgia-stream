@@ -23,7 +23,7 @@
   try{await pc.setRemoteDescription({type:'offer',sdp:m.sdp});await pc.setLocalDescription(await pc.createAnswer());await gathering(pc);if(peers.get(m.id)===p)await api.wirelessSignal({type:'answer',id:m.id,session:m.session,sdp:pc.localDescription.sdp});}catch(e){fail();message('Wireless camera: '+e.message);}
  });
  async function sync(){server=await api.wirelessSetSlots(slots());return server;}
- async function initialize(){let error;try{await sync();if(slots().length||server.host)server=await api.wirelessStart();}catch(e){error=e;}await refreshVideoDevices();if(error)message('Wireless camera server: '+error.message);}
+ async function initialize(){let error;try{await sync();server=await api.wirelessStart();}catch(e){error=e;}await refreshVideoDevices();if(error)message('Wireless camera server: '+error.message);}
  function addOptions(select){for(const s of slots())select.add(new Option(label(s),s.id));}
  function make(tag,text){const el=document.createElement(tag);if(text)el.textContent=text;return el;}
  function field(form,name,value='',type='text'){const l=make('label',name),input=make('input');input.type=type;input.value=value;input.required=true;l.append(input);form.append(l);return input;}
@@ -37,7 +37,7 @@
   actions('Save',async()=>{const num=Number(number.value);if(slots().some(s=>s.number===num&&s.id!==id))throw Error('That camera number is already assigned.');if(!existing&&(slots().length>=12||cameraIds().length>=12))throw Error('Maximum 12 video inputs.');const s={id:existing?.id||'wireless:'+crypto.randomUUID(),token:existing?.token||token(),number:num,name:name.value.trim()};if(!s.name)throw Error('Enter a name.');const old=structuredClone(selectedDevices);selectedDevices.wirelessCameras=[...slots().filter(x=>x.id!==s.id),s];selectedDevices.cameraIds=[...new Set([...cameraIds(),s.id])];if(!selectedDevices.cameraId)selectedDevices.cameraId=s.id;if(!await saveDeviceSelections()){selectedDevices=old;throw Error('Could not save camera.');}await sync();await refreshVideoDevices();applyScene();if(!existing){if(server.url)message('Camera saved. Use its QR code to connect a phone.');else message('Camera saved. Open Wireless camera setup to enable pairing.');}});
  }
  async function configure(){
-  server=await api.wirelessStatus();const {f,actions}=modal('Wireless camera HTTPS setup');
+  server=await api.wirelessStatus();if(server.hosted){const {f,actions}=modal('Phone camera pairing');f.append(make('p','Phone camera pages use trusted Liturgia HTTPS. No certificate installation is needed. The phone and Stream need internet for pairing and must share a network for direct video.'));actions('Done',async()=>{});return;}const {f,actions}=modal('Wireless camera HTTPS setup');
   f.append(make('p','Mobile browsers require trusted HTTPS. Choose an interface on the same Wi-Fi or Ethernet network as your phones.'));
   const bind=make('select'),l=make('label','LAN interface');for(const address of server.addresses)bind.add(new Option(address,address));bind.value=server.bind||server.addresses.find(a=>a.startsWith('192.168.'))||server.addresses[0]||'';l.append(bind);f.append(l);
   const mode=make('select'),ml=make('label','Certificate option');mode.add(new Option('Generate local certificate (one-time phone trust)','local'));mode.add(new Option('Import a trusted certificate and private key','import'));ml.append(mode);f.append(ml);
@@ -58,8 +58,8 @@
   });
  }
  async function pair(id){
-  const s=find(id);if(!s)return;server=await api.wirelessStatus();if(!server.url){await configure();return;}
-  const url=server.url+'/#'+new URLSearchParams({id:s.id,token:s.token});const {d,f,actions}=modal(label(s));
+  const s=find(id);if(!s)return;server=await api.wirelessStatus();if(!server.url){await configure();return;}if(server.hosted&&!server.online.includes(id)){message('Waiting for camera registration. Check internet connectivity and try the QR code again.');return;}
+  const url=server.url+'/#'+new URLSearchParams({id:server.pairIds?.[s.id]||s.id,token:s.token});const {d,f,actions}=modal(label(s));
   const img=make('img');img.alt='Pairing QR code';img.width=240;img.height=240;img.src=await api.wirelessQr(url);f.append(img,make('p','Scan on the same Wi-Fi, grant camera access, then bookmark the page. Anyone with this private link can publish to this slot.'));
   const input=make('input');input.readOnly=true;input.value=url;input.setAttribute('aria-label','Pairing URL');f.append(input);
   if(server.localTrust){f.append(make('p','First time on this phone? Export the camera trust certificate from Stream and transfer it securely to the phone. On Android, install it as a CA certificate in Security settings. On iPhone, install the certificate profile and enable full trust in Settings > General > About > Certificate Trust Settings. Only trust a certificate from your own Stream computer.'));const exp=make('button','Export trust certificate');exp.type='button';exp.className='button secondary';exp.onclick=()=>void api.wirelessExportRoot().catch(e=>message(e.message));f.append(exp);}
