@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('liturgiaStream', {
   wirelessStatus:()=>ipcRenderer.invoke('wireless:status'),
   wirelessStart:()=>ipcRenderer.invoke('wireless:start'),
   wirelessConfigure:arg=>ipcRenderer.invoke('wireless:configure',arg),
+  wirelessExportRoot:()=>ipcRenderer.invoke('wireless:export-root'),
   wirelessSetSlots:slots=>ipcRenderer.invoke('wireless:slots',slots),
   wirelessSignal:signal=>ipcRenderer.invoke('wireless:send',signal),
   wirelessQr:url=>ipcRenderer.invoke('wireless:qr',url),
