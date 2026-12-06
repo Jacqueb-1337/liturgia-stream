@@ -35,14 +35,21 @@ async function authorize({clientId, openExternal, signal, timeout=300000}) {
 }
 module.exports={authorize,REDIRECT,SCOPES};
 const fs=require('fs/promises'),path=require('path');
-function createRestreamClient({directory,safeStorage,openExternal,clientId,brokerUrl}) {
+function createRestreamClient({directory,safeStorage,openExternal,clientId,brokerUrl,fetchImpl=globalThis.fetch}) {
   const file=path.join(directory,'restream-account.enc');
   let busy=false, authorization;
+  async function request(url,options,stage){
+    try{return await fetchImpl(url,options);}
+    catch(error){
+      const detail=String(error?.cause?.code||error?.code||error?.message||'network error').match(/(?:ERR_[A-Z0-9_]+|E(?:CONNREFUSED|CONNRESET|TIMEDOUT|HOSTUNREACH|NETUNREACH|AI_AGAIN|NOTFOUND)|UNABLE_TO_VERIFY_LEAF_SIGNATURE|CERT_HAS_EXPIRED|SELF_SIGNED_CERT_IN_CHAIN|TimeoutError|AbortError)/)?.[0]||(error?.name==='TimeoutError'?'timeout':'connection failed');
+      throw Error(stage+' could not connect ('+detail+'). Check internet access, proxy and certificate trust, then retry.');
+    }
+  }
   async function exchange(input,previousScope){
     const url=new URL(brokerUrl);
     if(url.protocol!=='https:')throw Error('Restream token broker requires HTTPS.');
-    const res=await fetch(url,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(20000)});
-    if(!res.ok)throw Error('Restream authorization exchange failed.');
+    const res=await request(url.href,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(20000)},'Liturgia Restream token service');
+    if(!res.ok)throw Error('Liturgia Restream token service returned HTTP '+res.status+'. '+(res.status===400||res.status===401?'Start a new authorization and retry.':'Retry when the service is available.'));
     const t=await res.json();
     if(!t.access_token||!t.refresh_token)throw Error('Invalid Restream token response.');
     if(t.scope==null && t.scopeJson!=null)t.scope=t.scopeJson; if(t.scope==null && previousScope!=null)t.scope=previousScope;
@@ -53,7 +60,7 @@ function createRestreamClient({directory,safeStorage,openExternal,clientId,broke
     return t.access_token;
   }
   async function api(token,route,options={}){
-    const res=await fetch('https://api.restream.io/v2/user/'+route,{redirect:'error',...options,headers:{Authorization:'Bearer '+token,...options.headers},signal:AbortSignal.timeout(15000)});
+    const res=await request('https://api.restream.io/v2/user/'+route,{redirect:'error',...options,headers:{Authorization:'Bearer '+token,...options.headers},signal:AbortSignal.timeout(15000)},'Restream API');
     if(!res.ok){const e=Error('Restream API request failed ('+res.status+').');e.status=res.status;throw e;}
     if(res.status===204)return null;
     const body=await res.text();return body?JSON.parse(body):null;
