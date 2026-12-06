@@ -26,7 +26,8 @@ describe('reusable Worship display profile workflow',()=>{
     expect(renderer).toContain('expectedRevision:editingProgramRevision');
     expect(renderer).toContain('remote.revision === layer.worshipProfileRevision');
     expect(renderer).toContain('markSceneChanged();');
-    expect(renderer).toContain('liveSceneSnapshot = cloneSceneForLive(currentScene())');
+    expect(renderer).toContain('liveSceneSnapshot = cloneSceneForLive(confirmedScene())');
+    expect(renderer).toContain('liveSceneSnapshot=cloneSceneForLive(scene)');
   });
   test('program source transforms save to shared Worship profile',()=>{
     expect(renderer).toContain('function syncProgramLayerLayout(layer)');

@@ -1,0 +1,4 @@
+﻿const {normalizeInsert,normalizeChain}=require('../effectChain');const {response,total}=require('../eqVisual');
+test('legacy notch migrates to full depth and preserves frequency and Q',()=>{const f=normalizeInsert({type:'notch',frequency:120,q:8});expect(f.notches).toEqual([{frequency:120,q:8,depth:80}]);});
+test('multiple independent notches and empty chains persist',()=>{const notches=[{frequency:120,q:8,depth:18},{frequency:2200,q:20,depth:24}];const f=normalizeInsert({id:'multi',type:'notch',notches});expect(normalizeChain([f])[0].notches).toEqual(notches);expect(normalizeInsert({type:'notch',notches:[]}).notches).toEqual([]);});
+test('partial depth matches desired center attenuation and zero depth is flat',()=>{const b={frequency:1000,q:15,depth:18};expect(response(b,1000,48000,true)).toBeCloseTo(-18,5);expect(response({...b,depth:0},1000,48000,true)).toBeCloseTo(0,5);expect(total([b,b],1000,48000,true)).toBeCloseTo(-36,5);});

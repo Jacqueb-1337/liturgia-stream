@@ -18,7 +18,7 @@ function normalizeParams(value){return Object.fromEntries(Object.entries(value&&
 function normalize(value){
  const v=value&&typeof value==='object'?value:{},out={enabled:v.enabled===true};
  for(const [key,,min,max,,def] of fields){const n=typeof v[key]==='number'?v[key]:NaN;out[key]=Number.isFinite(n)?Math.min(max,Math.max(min,n)):def;}
- out.vstPath=typeof v.vstPath==='string'&&/\.vst3$/i.test(v.vstPath)?v.vstPath.slice(0,1024):'';out.vstEnabled=!!out.vstPath&&v.vstEnabled===true;out.vstParams=out.vstPath?normalizeParams(v.vstParams):{};return out;
+ out.vstPath=typeof v.vstPath==='string'&&/\.vst3$/i.test(v.vstPath)?v.vstPath.slice(0,1024):'';out.vstEnabled=!!out.vstPath&&v.vstEnabled===true;out.vstParams=out.vstPath?normalizeParams(v.vstParams):{};if(Array.isArray(v.chain)){const chain=typeof module==='object'&&module.exports?require('./effectChain'):window.streamEffectChain;out.chain=chain.normalizeChain(v.chain);}return out;
 }
 function createRack(context){
  const input=context.createGain(),output=context.createGain(),hp=context.createBiquadFilter(),lo=context.createBiquadFilter(),mid=context.createBiquadFilter(),hi=context.createBiquadFilter(),comp=context.createDynamicsCompressor(),delay=context.createDelay(.5),makeup=context.createGain();

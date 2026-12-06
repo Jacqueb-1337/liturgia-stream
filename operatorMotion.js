@@ -116,8 +116,8 @@
   function updateList(list){
     const old=seenLists.get(list)||new Set(),next=new Set();
     for(const child of list.children){
-      const key=child.dataset.id||child.dataset.sceneId||child.dataset.layerId||child.querySelector('strong,.live-target-name')?.textContent||child.textContent;
-      if(!next.has(key)&&!old.has(key)&&old.size)enter(child);
+      const key=child.dataset.motionKey||child.dataset.id||child.dataset.sceneId||child.dataset.layerId||child.querySelector('strong,.live-target-name')?.textContent||child.textContent;
+      if(child.dataset.motionReturning==='true')delete child.dataset.motionReturning;else if(!next.has(key)&&!old.has(key)&&old.size)enter(child);
       next.add(key);
     }
     seenLists.set(list,next);

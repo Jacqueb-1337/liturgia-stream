@@ -1,0 +1,4 @@
+const {normalizeInsert,normalizeChain,migrate}=require('../effectChain');const {normalize}=require('../audioEffects');
+test('six independent bands are normalized',()=>{const e=normalizeInsert({id:'eq',type:'eq',bands:[{frequency:90000,gain:100,q:0}]});expect(e.bands).toHaveLength(6);expect(e.bands[0]).toEqual({frequency:20000,gain:24,q:.1});});
+test('ordered repeated inserts survive device normalization',()=>{const c=[{id:'a',type:'eq'},{id:'b',type:'vst',path:'C:/FX/One.vst3',params:{gain:.25}},{id:'c',type:'eq'}];expect(normalize({chain:c}).chain.map(e=>e.id)).toEqual(['a','b','c']);expect(normalize({chain:c}).chain[1].params).toEqual({gain:.25});});
+test('legacy settings migrate without changing insert order',()=>{expect(migrate({enabled:true,low:3,vstPath:'C:/FX/One.vst3',vstEnabled:true}).map(f=>f.type)).toEqual(['legacy','vst']);});

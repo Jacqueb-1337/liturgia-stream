@@ -86,7 +86,7 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
     await fileSystem.promises.rename(temporaryPath, filePath);
   }
 
-  return {
+  const store = {
     async load() {
       const stored = await readRaw();
       let destination = null;
@@ -307,6 +307,9 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
       return { scenes: normalized, activeSceneId: selected };
     }
   };
+  let pending=Promise.resolve();
+  for(const key of Object.keys(store)){const fn=store[key];store[key]=(...args)=>{const next=pending.then(()=>fn(...args));pending=next.catch(()=>{});return next;};}
+  return store;
 }
 
 module.exports = { createSettingsStore, DEFAULT_CONFIG };

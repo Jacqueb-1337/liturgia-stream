@@ -59,12 +59,12 @@ function registerVst({ipcMain,dialog,app,getWindow,loadDevices}){
  });
  ipcMain.handle('vst:start',async(e,p,rate)=>{
   check(e);const d=await loadDevices();
-  if(!validPlugin(p)||(!approved.has(p)&&![d.masterEffects,...(d.audioInputs||[]).map(i=>i.effects)].some(f=>f?.vstPath===p)))throw Error('Plugin not selected');
+  if(!validPlugin(p)||(!approved.has(p)&&![d.masterEffects,...(d.audioInputs||[]).map(i=>i.effects)].some(f=>f?.vstPath===p||f?.chain?.some(x=>x.type==='vst'&&x.path===p))))throw Error('Plugin not selected');
   if(![44100,48000,96000].includes(rate))throw Error('Unsupported sample rate');
 
 
   for(const [id,h] of hosts)if(h.closed)hosts.delete(id);
-  if(hosts.size>=4)throw Error('Maximum four VST3 instances');
+  if(hosts.size>=32)throw Error('Maximum 32 simultaneous VST3 instances; bypass or remove an insert');
   const id=randomUUID(),h=new Host(p,rate);hosts.set(id,h);
   try{const parameters=await h.startup;return {id,parameters};}catch(e){hosts.delete(id);h.close();throw e;}
  });
