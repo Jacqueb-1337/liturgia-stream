@@ -1435,7 +1435,7 @@ function updateDestinationService() {
   el('restream-signup').hidden = !r || linked;
   el('restream-login-help').hidden = linked;
   el('restream-manage').hidden = el('restream-reconnect').hidden = !linked;
-  el('restream-account-description').textContent = linked ? 'Your Restream account is connected. Manage channels on Restream.' : 'Use your own Restream account to stream to multiple channels. A free account supports two destinations.';
+  el('restream-account-description').textContent = linked ? 'Your Restream account is connected. Manage channels in your browser, then return to Stream.' : 'Use your own Restream account to stream to multiple channels. A free account supports two destinations.';
   saveDestinationButton.textContent = r ? (linked ? 'Done' : 'Connect account') : 'Save destination';
   editorStatus.textContent = '';
 }
@@ -1466,7 +1466,7 @@ async function connectRestreamDestination() {
   catch (error) { editorStatus.textContent = error.message + ' Retry connecting, or create a free account if you do not have one.'; }
   finally { linkingRestream = false; saveDestinationButton.disabled = false; destinationService.disabled = Boolean(editingDestinationId); document.getElementById('restream-reconnect').disabled = false; }
 }
-for (const [id,page] of [['restream-signup','signup'],['restream-manage','dashboard']]) document.getElementById(id).onclick=()=>window.liturgiaStream.openRestreamDashboard(page).catch(e=>editorStatus.textContent=e.message);
+for (const [id,page] of [['restream-signup','signup'],['restream-manage','channels']]) document.getElementById(id).onclick=()=>window.liturgiaStream.openRestreamDashboard(page).catch(e=>editorStatus.textContent=e.message);
 document.getElementById('restream-reconnect').onclick=()=>void connectRestreamDestination();
 function closeDestinationEditor() { if (linkingRestream) void window.liturgiaStream.cancelRestreamLink(); window.streamMotion.closeDialog(destinationEditor); editingDestinationId = null; }
 document.getElementById('destination-editor-close').addEventListener('click', closeDestinationEditor);
@@ -2390,7 +2390,7 @@ function makeRestreamChannel(c,live) {
     controls.append(privacy);
   }
   {
-    const fix=document.createElement('button');fix.type='button';fix.className='button secondary restream-repair';fix.textContent=c.expired?'Reconnect':'Manage';
+    const fix=document.createElement('button');fix.type='button';fix.className='button secondary restream-repair';fix.textContent=c.expired?'Reconnect':'Manage';fix.title='Open Restream channels in your browser';
     fix.onclick=()=>window.liturgiaStream.openRestreamDashboard('channels',c.id).catch(e=>destinationStatus.textContent=e.message);controls.append(fix);
   }
   if(live&&destinationState('restream-account')==='live'&&c.active===true&&!c.expired&&c.online!==true&&restreamHealth.stream&&!restreamHealth.error){

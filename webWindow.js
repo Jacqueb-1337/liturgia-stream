@@ -7,6 +7,15 @@ function authPage(value){
   try{const u=new URL(value);return /(?:^|\/)(?:login|log-in|signin|sign-in|oauth|authorize|authorization)(?:\/|$)/i.test(u.pathname)||/^(accounts\.google\.com|login\.microsoftonline\.com)$/i.test(u.hostname);}
   catch{return false;}
 }
+function restreamPageTarget(page){
+  switch(page){
+    case 'facebook-privacy':return {url:'https://www.facebook.com/settings?tab=business_tools',external:true};
+    case 'signup':return {url:'https://restream.io/signup',external:true};
+    case 'channels':return {url:'https://app.restream.io/channels',external:true};
+    case 'chat':return {url:'https://chat.restream.io/',external:false};
+    default:return {url:'https://app.restream.io/home',external:true};
+  }
+}
 function highlightDestination(label){
   if(location.origin!=='https://app.restream.io'||!/^\/channels\/?$/.test(location.pathname))return false;
   const normalize=s=>String(s||'').trim().replace(/\s+/g,' ').toLowerCase();
@@ -53,4 +62,4 @@ function openWebWindow(value,{parent,label}={}){
   win.on('closed',stopHighlight);
   win.loadURL(url).catch(()=>{});return true;
 }
-module.exports={openWebWindow,safeWebUrl,authPage,highlightDestination};
+module.exports={openWebWindow,safeWebUrl,authPage,highlightDestination,restreamPageTarget};

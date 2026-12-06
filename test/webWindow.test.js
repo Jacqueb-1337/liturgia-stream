@@ -15,3 +15,13 @@ test('highlight scrolls only to one exact visible destination on Restream channe
  expect(row.scrollIntoView).toHaveBeenCalledTimes(1);
  expect(row.style.outline).toContain('solid');
 });
+
+test('Restream account and destination authorization use the system browser, chat stays embedded',()=>{
+ const {restreamPageTarget}=require('../webWindow');
+ expect(restreamPageTarget('channels')).toEqual({url:'https://app.restream.io/channels',external:true});
+ expect(restreamPageTarget('dashboard')).toEqual({url:'https://app.restream.io/home',external:true});
+ expect(restreamPageTarget('signup').external).toBe(true);
+ expect(restreamPageTarget('facebook-privacy').external).toBe(true);
+ expect(restreamPageTarget('chat')).toEqual({url:'https://chat.restream.io/',external:false});
+ expect(restreamPageTarget('https://malicious.example').url).toBe('https://app.restream.io/home');
+});
