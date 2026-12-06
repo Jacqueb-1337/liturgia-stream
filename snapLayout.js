@@ -9,14 +9,15 @@
     return best;
   }
   function snapBounds(bounds,scene,mode) {
+    const w=scene.canvasWidth||1920,h=scene.canvasHeight||1080,gx=w/12,gy=h/12;
     if(mode==='grid') {
       // A 16:9 ratio-preserving grid: 12 columns by 12 rows, i.e. 160x90.
-      const x=Math.round((bounds.x+bounds.width/2)/160)*160-bounds.width/2;
-      const y=Math.round((bounds.y+bounds.height/2)/90)*90-bounds.height/2;
+      const x=Math.round((bounds.x+bounds.width/2)/gx)*gx-bounds.width/2;
+      const y=Math.round((bounds.y+bounds.height/2)/gy)*gy-bounds.height/2;
       return {...bounds,x,y,guideX:x+bounds.width/2,guideY:y+bounds.height/2};
     }
     if(mode!=='align')return bounds;
-    const ax=[0,960,1920],ay=[0,540,1080];
+    const ax=[0,w/2,w],ay=[0,h/2,h];
     for(const layer of scene.layers||[]){
       if(layer.id===bounds.id || !layer.visible)continue;
       ax.push(layer.x,layer.x+layer.width/2,layer.x+layer.width);

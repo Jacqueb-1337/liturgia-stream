@@ -1,10 +1,11 @@
+const {openWebWindow,safeWebUrl}=require('./webWindow');
+const {RestreamMonitor}=require('./restreamMonitor');
+const {createRestreamClient}=require('./restreamAuth');
 const { app, BrowserWindow, ipcMain, session, safeStorage, dialog } = require('electron');
 const { createSettingsStore } = require('./settingsStore');
 const { executableCandidates, probeFirstAvailable, buildRtmpUrl } = require('./ffmpegRuntime');
 const { MultiOutputManager } = require('./multiOutputManager');
-const { createFacebookProducerRecovery } = require('./facebookProducerRecovery');
 const { analyzeEncodedSample } = require('./mediaSampleAnalyzer');
-const { openFacebookProducer, closeFacebookProducer, updateFacebookProducer, getActiveSourceId, isActiveProducerSender, readProducerPageKey, hasProducerWindow, hasValidProducerSession } = require('./facebookProducerController');
 const { createUpdateService } = require('./updateService');
 const { autoUpdater } = require('electron-updater');
 const { applyRenderingGpuPreference } = require('./windowsGpuPreference');
@@ -25,11 +26,8 @@ const publicInstances = () => [...discovered.values()].map(({ styleToken, ...ins
 let settingsStore = null;
 let encoderProbe = null;
 let outputManager = null;
-let producerRecovery = null;
 let updateService = null;
 let quitAfterOutputStopped = false;
-const targetServerById = new Map();
-const facebookPromptedAt = new Map();
 
 function getEncoderInfo() {
   if (!encoderProbe) {
@@ -39,7 +37,7 @@ function getEncoderInfo() {
       resourcesPath: process.resourcesPath,
       appPath: __dirname,
       chocolateyRoot: process.env.ChocolateyInstall || 'C:\\ProgramData\\chocolatey'
-    }));
+    }), undefined, true);
   }
   return encoderProbe;
 }
@@ -191,11 +189,11 @@ function createWindow() {
       backgroundThrottling: false
     }
   });
+  mainWindow.webContents.setWindowOpenHandler(({url})=>{openWebWindow(url,{parent:mainWindow});return {action:'deny'};});
+  mainWindow.webContents.on('will-navigate',(e,url)=>{e.preventDefault();if(safeWebUrl(url))openWebWindow(url,{parent:mainWindow});});
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
   mainWindow.on('closed', () => {
     mainWindow = null;
-    // A hidden Producer window still counts as an Electron window. Make sure
-    // closing the primary application quits normally on Windows/Linux.
     if (process.platform !== 'darwin') app.quit();
   });
 }
@@ -211,14 +209,6 @@ app.whenReady().then(() => {
       console.warn('[Stream GPU]', error.message));
   }
   outputManager = new MultiOutputManager();
-  producerRecovery = createFacebookProducerRecovery({
-    snapshot: () => outputManager.snapshot(),
-    reconnect: (id, force) => outputManager.reconnectDestination(id, force),
-    notify: state => {
-      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed())
-        mainWindow.webContents.send('stream:facebook:recovery', state);
-    }
-  });
   const diagnosticLog = (category, details = {}) => {
     const safe = JSON.parse(JSON.stringify(details, (key, value) => {
       if (/key|token|secret|password|outputUrl/i.test(key)) return '[REDACTED]';
@@ -244,11 +234,21 @@ app.whenReady().then(() => {
   ipcMain.handle('stream:update:check', () => updateService.check());
   ipcMain.handle('stream:update:download', () => updateService.download());
   ipcMain.handle('stream:update:run', () => updateService.install());
-  ipcMain.handle('stream:update:release', () => require('electron').shell.openExternal('https://github.com/Jacqueb-1337/liturgia-stream/releases/latest'));
+  ipcMain.handle('stream:update:release', () => openWebWindow('https://github.com/Jacqueb-1337/liturgia-stream/releases/latest',{parent:mainWindow}));
   outputManager.on('status', (status) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('stream:output:status', status);
-    updateFacebookProducer(status);
-    if (status.sourceId && status.state === 'stopped') producerRecovery.clear(status.sourceId);
+  });
+  outputManager.on('metrics',status=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('stream:output:metrics',status);});
+  const {createResourceSampler,safeOutput}=require('./diagnostics');
+  const sampleHardware=require("./hardwareDiagnostics").createHardwareSampler();const hardwareGroups=()=>[{label:"Electron",pids:app.getAppMetrics().map(m=>m.pid)},...outputManager.diagnosticProcesses().map(p=>({label:p.label,pids:[p.pid]}))];const sampleResources=createResourceSampler();const sampleProcesses=require("./processDiagnostics").createProcessSampler();
+  ipcMain.handle('stream:performance:get',async()=>({resources:sampleResources(app.getAppMetrics()),output:safeOutput(outputManager.snapshot()),processes:await sampleProcesses(outputManager.diagnosticProcesses()),hardware:await sampleHardware(hardwareGroups())}));
+  ipcMain.handle('stream:performance:export',async(_event,render)=>{
+    const numeric=v=>Number.isFinite(v)&&v>=0?v:null;
+    const local=Object.fromEntries(['fps','targetFps','paintMs','inputKbps','pendingChunks'].map(k=>[k,numeric(render?.[k])]));
+    const report={version:app.getVersion(),platform:process.platform,createdAt:new Date().toISOString(),resources:sampleResources(app.getAppMetrics()),output:safeOutput(outputManager.snapshot()),processes:await sampleProcesses(outputManager.diagnosticProcesses()),hardware:await sampleHardware(hardwareGroups()),render:local};
+    const choice=await dialog.showSaveDialog(mainWindow,{title:'Export Liturgia performance report',defaultPath:'liturgia-performance.json',filters:[{name:'JSON',extensions:['json']}]});
+    if(choice.canceled||!choice.filePath)return false;
+    await fs.promises.writeFile(choice.filePath,JSON.stringify(report,null,2),'utf8');return true;
   });
   ipcMain.handle('stream:config:get', () => settingsStore.load());
   ipcMain.handle('stream:output:start', async (_event, ids = null) => {
@@ -257,16 +257,13 @@ app.whenReady().then(() => {
       settingsStore.load(),
       getEncoderInfo()
     ]);
-    const mapped = destinations.map(({ id, name, server, streamKey }) => {
-      targetServerById.set(id, server);
-      // Restore the earlier direct FFmpeg architecture when Facebook is
-      // the sole destination. Multiple simultaneous outputs still use the
-      // shared encoder and independent remux publishers.
-      const host = (() => { try { return new URL(server).hostname.toLowerCase(); } catch (_) { return ''; } })();
-      return {id,name,outputUrl:buildRtmpUrl(server,streamKey),
-        platform: host === 'facebook.com' || host.endsWith('.facebook.com') ? 'facebook' : 'other'};
-    });
-    const starting = outputManager.start({ runtime, output: config.output, destinations: mapped });
+    if(destinations.some(d=>d.id==="restream-account"))await restream.prepareChannels();
+    const mapped = destinations.map(({id,name,server,streamKey}) => ({id,name,outputUrl:buildRtmpUrl(server,streamKey)}));
+    const newFeed=mapped.some(d=>d.id==='restream-account')&&!outputManager.snapshot().sources.some(d=>d.id==='restream-account');
+    if(newFeed){restreamMonitor.beginFeed();recovery.reset();}
+    let starting;
+    try{starting=await outputManager.start({ runtime, output: config.output, destinations: mapped });}
+    catch(error){if(newFeed){restreamMonitor.endFeed();recovery.reset();}throw error;}
     return starting;
   });
   ipcMain.handle('stream:output:chunk', (_event, data) => outputManager.writeChunk(data));
@@ -279,10 +276,8 @@ app.whenReady().then(() => {
     return {...sample,...analysis};
   });
   ipcMain.handle('stream:output:stop', async (_event, id = null) => {
-    // Disconnecting RTMP never destroys the separately retained Producer page.
     await outputManager.stop(id);
-    if (id) producerRecovery.clear(id);
-    else producerRecovery.dispose();
+    if(!id||id==="restream-account"){restreamMonitor.endFeed();recovery.reset();}
   });
   ipcMain.handle('stream:output:status:get', () => outputManager.snapshot());
   ipcMain.handle('stream:destination:save', async (_event, item) => {
@@ -290,7 +285,6 @@ app.whenReady().then(() => {
     if (outputManager.snapshot().sources.some(source=>source.id===saved.id) &&
         (String(item.streamKey || '').trim() || String(item.server || '').trim())) {
       const [credentials]=await settingsStore.getDestinationCredentialsByIds([saved.id]);
-      producerRecovery.suppressAfterManualReconnect(saved.id);
       const result=await outputManager.replaceDestination(saved.id,
         buildRtmpUrl(credentials.server,credentials.streamKey));
       if (!result.ok) throw new Error('Destination saved, but reconnect failed: '+result.reason);
@@ -300,56 +294,60 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('stream:destination:delete', async (_event, id) => {
     await outputManager.stop(id);
-    closeFacebookProducer(id);
+    if(!id||id==="restream-account"){restreamMonitor.endFeed();recovery.reset();}
+    if(id==='restream-account') {await restream.unlink();restreamMonitor.reset();recovery.reset();}
     return settingsStore.deleteDestination(id);
   });
   ipcMain.handle('stream:quality:save', (_event, output) => settingsStore.saveOutput(output));
   ipcMain.handle('stream:rendering-gpu:apply', (_event, preference) =>
     applyRenderingGpuPreference(preference, {packaged:app.isPackaged,executablePath:process.execPath}));
-  ipcMain.handle('stream:facebook:session', (_event, sourceId) => ({
-    exists: hasProducerWindow(sourceId),
-    valid: hasValidProducerSession(sourceId)
-  }));
-  ipcMain.handle('stream:facebook:use-page-key', async event => {
-    if (!isActiveProducerSender(event.sender))
-      throw new Error('The key action must come from the active Facebook Producer.');
-    const id=getActiveSourceId();
-    const existing=(await settingsStore.load()).destinations.find(d=>d.id===id);
-    if (!existing || !/facebook\.com/i.test(existing.server))
-      throw new Error('No matching Facebook destination was found in Stream Setup.');
-    const key=await readProducerPageKey(id);
-    const outputUrl=buildRtmpUrl(existing.server,key);
-    await settingsStore.saveDestination({id,name:existing.name,server:existing.server,streamKey:key});
-    if (outputManager.snapshot().sources.some(source=>source.id===id)) {
-      producerRecovery.suppressAfterManualReconnect(id);
-      const result=await outputManager.replaceDestination(id,outputUrl);
-      if (!result.ok) throw new Error(result.reason || 'Could not restart Facebook output.');
+  require('./vstHost').registerVst({ipcMain,dialog,app,getWindow:()=>mainWindow,loadDevices:async()=> (await settingsStore.load()).devices});
+  const restream = createRestreamClient({directory:app.getPath('userData'),safeStorage,openExternal:url=>require('electron').shell.openExternal(url),clientId:process.env.RESTREAM_CLIENT_ID || require('./restreamConfig.json').clientId,brokerUrl:process.env.RESTREAM_BROKER_URL || require('./restreamConfig.json').brokerUrl});
+  const restreamMonitor = new RestreamMonitor(restream);
+  const recovery=new (require('./restreamRecovery').RestreamRecovery)(restream,{
+    isLive:()=>outputManager.snapshot().sources.some(d=>d.id==='restream-account'&&d.state==='live'),
+    snapshot:()=>restreamMonitor.snapshot()
+  });
+  const recoverySnapshot=()=>({...restreamMonitor.snapshot(),recovery:recovery.state()});
+  let restorePreference;
+  ipcMain.handle('stream:restream:auto-restore',(_e,enabled)=>{restorePreference=!!enabled;recovery.setEnabled(restorePreference);return settingsStore.saveRestreamAutoRestore(enabled);});
+  ipcMain.handle('stream:restream:retry-channel',async(_e,id)=>{
+    await restreamMonitor.refresh();await recovery.retry(id);await restreamMonitor.refresh();return recoverySnapshot();
+  });
+  app.once('before-quit',()=>restreamMonitor.reset());
+  ipcMain.handle('stream:restream:title',(_e,id,title,desc)=>restream.setTitle(id,title,desc));
+  ipcMain.handle('stream:restream:history',()=>restream.history());
+  ipcMain.handle('stream:restream:analytics',(_e,id)=>restream.analytics(id));
+  ipcMain.handle('stream:restream:health',async()=>{await restreamMonitor.refresh();const stored=await settingsStore.load();await recovery.observe(restorePreference??stored.restreamAutoRestore);return recoverySnapshot();});
+  ipcMain.handle('stream:restream:set-channel',async(_event,id,active)=>{await recovery.select(id,active);await restreamMonitor.refresh();return recoverySnapshot();});
+  ipcMain.handle('stream:restream:link', async () => {
+    if (!['idle','stopped'].includes(outputManager.state)) throw Error('Stop streaming before linking Restream.');
+    const {streamKey}=await restream.link();
+    restreamMonitor.reset();recovery.reset();
+    if(typeof streamKey!=='string'||!streamKey) throw Error('Restream did not provide a stream key.');
+    const saved = await settingsStore.saveDestination({id:'restream-account',name:'Restream',server:'rtmp://live.restream.io/live',streamKey});
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      if (process.platform === 'darwin') app.focus({steal:true});
+      mainWindow.focus();
+      if (!mainWindow.isFocused()) mainWindow.flashFrame(true);
     }
-    if (mainWindow && !mainWindow.isDestroyed())
-      mainWindow.webContents.send('stream:facebook:key-updated',{sourceId:id});
-    return {ok:true};
+    return saved;
   });
-  ipcMain.handle('stream:facebook:open', (_event, mode, sourceId = null) => {
-    openFacebookProducer(mainWindow, {
-      sourceId,
-      mode: mode === 'headless' ? 'headless' : 'manual',
-      onIngestionState: (id,state) => {
-        producerRecovery.handleReception(id,state);
-        // Producer can close after the parent window's webContents has already
-        // been destroyed. BrowserWindow.isDestroyed() alone is insufficient.
-        try {
-          const contents=mainWindow?.webContents;
-          if (mainWindow && !mainWindow.isDestroyed() && contents && !contents.isDestroyed())
-            contents.send('stream:facebook:ingestion-state', {sourceId:id,state});
-        } catch (error) {
-          // The renderer may be torn down between the check and send.
-          if (!/destroyed/i.test(String(error.message))) throw error;
-        }
-      }
-    });
-    return true;
+  ipcMain.handle('stream:restream:cancel',()=>restream.cancel());
+  ipcMain.handle('stream:restream:linked',()=>restream.linked());
+  ipcMain.handle('stream:restream:channels',()=>restream.channels());
+  ipcMain.handle('stream:restream:unlink',async()=>{
+    await outputManager.stop('restream-account');await restream.unlink();restreamMonitor.reset();recovery.reset();return settingsStore.deleteDestination('restream-account');
   });
+  ipcMain.handle('stream:restream:dashboard', (_event, page,id) => openWebWindow(page === 'facebook-privacy' ? 'https://www.facebook.com/settings?tab=business_tools' : page === 'signup' ? 'https://restream.io/signup' : page === 'chat' ? 'https://chat.restream.io/' : page === 'channels' ? 'https://app.restream.io/channels' : 'https://app.restream.io/home',{parent:mainWindow,label:page==='channels'?restreamMonitor.snapshot().channels.find(c=>c.id===id)?.displayName:undefined}));
   ipcMain.handle('stream:encoder:info', async () => {
+    let renderingAdapter=null;
+    try {
+      const gpu=await Promise.race([app.getGPUInfo('complete'),new Promise(resolve=>setTimeout(()=>resolve(null),2000))]);
+      renderingAdapter=gpu?.auxAttributes?.glRenderer||null;
+    } catch (_) {}
     const info = await getEncoderInfo();
     const cards = await new Promise(resolve => {
       if (process.platform !== 'win32') return resolve([]);
@@ -364,6 +362,7 @@ app.whenReady().then(() => {
       id === 'h264_nvenc' ? /VEN_10DE/i.test(card.PNPDeviceID) :
       id === 'h264_qsv' ? /VEN_8086/i.test(card.PNPDeviceID) : false);
     return {
+      renderingAdapter, renderingPlatform:process.platform, renderingPreferenceSupported:process.platform==="win32"&&app.isPackaged,
       available: info.available,
       encoder: info.encoder ? info.encoder.label : null,
       supported: info.supported.map((item) => item.label),

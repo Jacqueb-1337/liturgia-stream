@@ -1,6 +1,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('liturgiaStream', {
+  chooseVst:bundle=>ipcRenderer.invoke('vst:choose',bundle),
+  startVst:(path,rate)=>ipcRenderer.invoke('vst:start',path,rate),
+  processVst:(id,data)=>ipcRenderer.invoke('vst:block',id,data),
+  configureVst:(id,params)=>ipcRenderer.invoke('vst:configure',id,params),
+  stopVst:id=>ipcRenderer.invoke('vst:stop',id),
   discoverWorship: () => ipcRenderer.invoke('worship:discover'),
   refreshWorship: () => ipcRenderer.invoke('worship:refresh'),
   getWorshipInstances: () => ipcRenderer.invoke('worship:instances'),
@@ -24,23 +29,26 @@ contextBridge.exposeInMainWorld('liturgiaStream', {
   getEncoderInfo: () => ipcRenderer.invoke('stream:encoder:info'),
   saveConfig: (config) => ipcRenderer.invoke('stream:config:save', config),
   startOutput: (ids) => ipcRenderer.invoke('stream:output:start', ids),
+  getPerformance:()=>ipcRenderer.invoke("stream:performance:get"),
+  exportPerformance:render=>ipcRenderer.invoke("stream:performance:export",render),
   getOutputStatus: () => ipcRenderer.invoke('stream:output:status:get'),
   saveDestination: (item) => ipcRenderer.invoke('stream:destination:save', item),
   deleteDestination: (id) => ipcRenderer.invoke('stream:destination:delete', id),
   saveQuality: (output) => ipcRenderer.invoke('stream:quality:save', output),
   applyRenderingGpuPreference: (preference) => ipcRenderer.invoke('stream:rendering-gpu:apply', preference),
-  openFacebookProducer: (mode, sourceId) => ipcRenderer.invoke('stream:facebook:open', mode, sourceId),
-  getFacebookProducerSession: (sourceId) => ipcRenderer.invoke('stream:facebook:session', sourceId),
-  onFacebookRecovery: callback => {
-    const listener = (_event, details) => callback(details);
-    ipcRenderer.on('stream:facebook:recovery', listener);
-    return () => ipcRenderer.removeListener('stream:facebook:recovery', listener);
-  },
-  onFacebookIngestionState: callback => {
-    const listener = (_event, details) => callback(details);
-    ipcRenderer.on('stream:facebook:ingestion-state', listener);
-    return () => ipcRenderer.removeListener('stream:facebook:ingestion-state', listener);
-  },
+  restreamLinked: () => ipcRenderer.invoke('stream:restream:linked'),
+  restreamTitle:(id,title,desc)=>ipcRenderer.invoke('stream:restream:title',id,title,desc),
+  restreamHistory:()=>ipcRenderer.invoke('stream:restream:history'),
+  restreamAnalytics:id=>ipcRenderer.invoke('stream:restream:analytics',id),
+  restreamHealth: () => ipcRenderer.invoke('stream:restream:health'),
+  saveRestreamAutoRestore: enabled=>ipcRenderer.invoke('stream:restream:auto-restore',enabled),
+  retryRestreamChannel: id=>ipcRenderer.invoke('stream:restream:retry-channel',id),
+  setRestreamChannel: (id,active) => ipcRenderer.invoke('stream:restream:set-channel',id,active),
+  restreamChannels: () => ipcRenderer.invoke('stream:restream:channels'),
+  unlinkRestream: () => ipcRenderer.invoke('stream:restream:unlink'),
+  cancelRestreamLink: () => ipcRenderer.invoke('stream:restream:cancel'),
+  linkRestream: () => ipcRenderer.invoke('stream:restream:link'),
+  openRestreamDashboard: (page,id) => ipcRenderer.invoke('stream:restream:dashboard', page,id),
   sendOutputChunk: (data) => ipcRenderer.invoke('stream:output:chunk', data),
   captureMediaDiagnostic: () => ipcRenderer.invoke('stream:diagnostic:sample'),
   logDiagnostic: (category, details) => ipcRenderer.invoke('stream:diagnostic', category, details),
@@ -50,6 +58,7 @@ contextBridge.exposeInMainWorld('liturgiaStream', {
     return () => ipcRenderer.removeListener('stream:diagnostics', listener);
   },
   stopOutput: (id) => ipcRenderer.invoke('stream:output:stop', id),
+  onOutputMetrics: callback => {ipcRenderer.on('stream:output:metrics', (_event, stats)=>callback(stats));},
   onOutputStatus: (callback) => {
     const listener = (_event, status) => callback(status);
     ipcRenderer.on('stream:output:status', listener);

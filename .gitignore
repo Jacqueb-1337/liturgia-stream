@@ -5,3 +5,18 @@ dist/
 .env.*
 .DS_Store
 Thumbs.db
+
+# Local operator diagnostics and temporary UI test fixtures
+/.perf-*
+/.audit-*
+/.layout-*
+/.motion-*
+/.audio-*
+/.scene-*
+/.diagnostic-*
+/.restream-*
+/.source-drag-patch.txt
+
+/.next-*
+
+/dist-*/

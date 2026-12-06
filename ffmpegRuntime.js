@@ -25,7 +25,7 @@ function choosePreferredEncoder(encoders) {
 
 const ENCODER_CHOICES = new Set(['auto', ...ENCODER_PREFERENCE.map(item => item.id)]);
 function normalizedEncoderChoice(value) {
-  return ENCODER_CHOICES.has(value) ? value : 'auto';
+  return value==='browser_h264'||ENCODER_CHOICES.has(value) ? value : 'auto';
 }
 function selectStreamingEncoder(runtime, preference = 'auto') {
   const requested = normalizedEncoderChoice(preference);
@@ -183,10 +183,20 @@ function buildWebmOutputArgs(options = {}) {
   return args;
 }
 
-function probeFirstAvailable(candidates, execFileImpl = execFile) {
+async function verifyRuntimeEncoders(result, execFileImpl = execFile) {
+  const checks=await Promise.all(result.supported.map(item=>new Promise(resolve=>{
+    const args=['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=black:s=640x360:r=30','-frames:v','3','-an','-c:v',item.id,'-pix_fmt','yuv420p','-f','null','-'];
+    execFileImpl(result.executablePath,args,{windowsHide:true,timeout:8000,maxBuffer:65536},error=>resolve(error?null:item));
+  })));
+  const supported=checks.filter(Boolean);
+  return {...result,supported,encoder:supported[0]||null,available:supported.length>0,error:supported.length?null:'FFmpeg is installed, but no H.264 encoder could initialize. Check GPU drivers or install FFmpeg with libx264.'};
+}
+
+function probeFirstAvailable(candidates, execFileImpl = execFile, verify = false) {
   return new Promise(async (resolve) => {
     for (const candidate of candidates) {
-      const result = await runEncoderProbe(candidate, execFileImpl);
+      let result = await runEncoderProbe(candidate, execFileImpl);
+      if(verify&&result.available&&result.encoder)result=await verifyRuntimeEncoders(result,execFileImpl);
       if (result.available && result.encoder) {
         resolve(result);
         return;
@@ -213,5 +223,6 @@ module.exports = {
   buildOutputArgs,
   buildWebmOutputArgs,
   runEncoderProbe,
+  verifyRuntimeEncoders,
   probeFirstAvailable
 };

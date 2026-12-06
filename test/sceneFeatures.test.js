@@ -24,7 +24,9 @@ describe('scene editor snapping',()=>{
 describe('Worship Program and Widget layer separation',()=>{
  const renderer=code('renderer.js'),html=code('index.html'),settings=code('settingsStore.js');
  test('widget frames use separate widget-only receiver',()=>{
-   expect(html).toContain('<option value="widgets">Worship Widgets</option>');
+   expect(html).toContain('src="sourceAddMenu.js"');
+   expect(code('sourceAddMenu.js')).toContain("['widgets','Worship Widgets'");
+   expect(renderer).toContain('window.createSourceAddMenu');
    expect(renderer).toContain("options.set('widgetOnly','1')");
    expect(renderer).toContain("layer.type === 'widgets'");
    expect(settings).toContain("'widgets'");
@@ -44,4 +46,13 @@ describe('Worship Program and Widget layer separation',()=>{
    expect(renderer).toContain('setUpdatePopoverOpen(true)');
    expect(code('main.js')).toContain('void updateService.check();');
  });
+});
+
+test('portrait snapping uses configured canvas edges and grid',()=>{
+ const {snapBounds}=require('../snapLayout');
+ const scene={canvasWidth:1080,canvasHeight:1920,layers:[]};
+ const aligned=snapBounds({id:'a',x:534,y:950,width:20,height:20},scene,'align');
+ expect(aligned.x).toBe(530);expect(aligned.y).toBe(950);
+ const grid=snapBounds({id:'a',x:520,y:940,width:40,height:40},scene,'grid');
+ expect(grid.guideX).toBe(540);expect(grid.guideY).toBe(960);
 });

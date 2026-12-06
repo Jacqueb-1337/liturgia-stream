@@ -2,11 +2,13 @@
 
 const fs = require('fs');
 const path = require('path');
+const {normalize:normalizeEffects}=require('./audioEffects');
 const { normalizedEncoderChoice } = require('./ffmpegRuntime');
 const { normalizedRenderingGpu } = require('./windowsGpuPreference');
 
 const DEFAULT_CONFIG = {
   destination: null,
+  restreamAutoRestore: false,
   output: { width: 1920, height: 1080, fps: 30, videoBitrateKbps: 6000, audioBitrateKbps: 160, audioSampleRate: 48000, encoderPreference: 'auto', renderingGpuPreference: 'system' },
   scenes: [
     { id: 'camera', name: 'Camera', cameraVisible: true, programVisible: false },
@@ -44,6 +46,17 @@ function configuredScenes(stored) {
   return scenes.map(scene => scene.id === 'camera-program' ? cameraProgram : scene);
 }
 
+function normalizeDeviceConfig(d={}){
+ d=d||{};
+ const result={cameraId:String(d.cameraId||'').slice(0,512),microphoneId:String(d.microphoneId||'').slice(0,512)};
+ if(Array.isArray(d.cameraIds))result.cameraIds=[...new Set(d.cameraIds.map(x=>String(x).slice(0,512)).filter(Boolean))].slice(0,12);
+ const gain=x=>Number.isFinite(Number(x))?Math.max(0,Math.min(1,Number(x))):1;
+ if(Array.isArray(d.audioInputs))result.audioInputs=d.audioInputs.slice(0,12).filter(x=>x?.id).map(x=>({id:String(x.id).slice(0,512),label:String(x.label||'Microphone').slice(0,120),gain:gain(x.gain),muted:x.muted===true,...(x.effects?{effects:normalizeEffects(x.effects)}:{})}));
+ if(d.masterGain!=null)result.masterGain=gain(d.masterGain);
+ if(d.masterEffects)result.masterEffects=normalizeEffects(d.masterEffects);
+ if(d.masterMuted!=null)result.masterMuted=d.masterMuted===true;
+ return result;
+}
 function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
   const filePath = path.join(userDataPath, 'settings.json');
   const savedDestinations = (doc) => Array.isArray(doc.destinations) ? doc.destinations :
@@ -92,7 +105,8 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
         destination,
         destinations: savedDestinations(stored).map(publicDestination),
         output: { ...DEFAULT_CONFIG.output, ...(stored.output || {}), encoderPreference: normalizedEncoderChoice(stored.output?.encoderPreference), renderingGpuPreference: normalizedRenderingGpu(stored.output?.renderingGpuPreference) },
-        devices: { cameraId: String(stored.devices?.cameraId || ''), microphoneId: String(stored.devices?.microphoneId || '') },
+        restreamAutoRestore: stored.restreamAutoRestore===true,
+        devices: normalizeDeviceConfig(stored.devices),
         scenes: configuredScenes(stored),
         activeSceneId: stored.activeSceneId || DEFAULT_CONFIG.activeSceneId
       };
@@ -168,6 +182,13 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
       return next.map(publicDestination);
     },
 
+    async saveRestreamAutoRestore(enabled) {
+      if(typeof enabled!=='boolean')throw Error('Invalid recovery preference.');
+      const previous=await readRaw();
+      await writeRaw({...previous,restreamAutoRestore:enabled});
+      return enabled;
+    },
+
     async saveOutput(output) {
       const previous = await readRaw();
       const next = { ...DEFAULT_CONFIG.output, ...(output || {}), encoderPreference: normalizedEncoderChoice(output?.encoderPreference), renderingGpuPreference: normalizedRenderingGpu(output?.renderingGpuPreference) };
@@ -211,10 +232,7 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
 
     async saveDevices(devices) {
       const previous = await readRaw();
-      const selected = {
-        cameraId: String(devices?.cameraId || '').slice(0, 512),
-        microphoneId: String(devices?.microphoneId || '').slice(0, 512)
-      };
+      const selected = normalizeDeviceConfig(devices);
       await writeRaw({ ...previous, devices: selected });
       return selected;
     },
@@ -242,10 +260,10 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
               id: String(layer.id || `layer-${layerIndex + 1}`).slice(0, 64),
               type: layer.type,
               name: String(layer.name || layer.type).slice(0, 48),
-              x: bounded(layer.x, 0, -1920, 3840),
-              y: bounded(layer.y, 0, -1080, 2160),
+              x: bounded(layer.x, 0, -3840, 3840),
+              y: bounded(layer.y, 0, -3840, 3840),
               width: bounded(layer.width, 960, 20, 3840),
-              height: bounded(layer.height, 540, 20, 2160),
+              height: bounded(layer.height, 540, 20, 3840),
               cropLeft: bounded(layer.cropLeft, 0, 0, .95),
               cropTop: bounded(layer.cropTop, 0, 0, .95),
               cropRight: bounded(layer.cropRight, 0, 0, .95),
@@ -263,6 +281,7 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
               text: String(layer.text || '').slice(0, 2000),
               fontSize: bounded(layer.fontSize, 72, 8, 300),
               color: /^#[0-9a-f]{6}$/i.test(layer.color) ? layer.color : '#ffffff',
+              ...(layer.type==='camera'&&layer.deviceId?{deviceId:String(layer.deviceId).slice(0,512)}:{}),
               imagePath: typeof layer.imagePath === 'string' ? layer.imagePath.slice(0, 2048) : '',
               transparent: layer.transparent === true,
               offlineMode: layer.type === 'program' && ['none','preserve','placeholder'].includes(layer.offlineMode)

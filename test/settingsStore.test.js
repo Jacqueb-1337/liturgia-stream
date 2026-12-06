@@ -118,4 +118,21 @@ describe('Liturgia Stream settings store', () => {
       destination: { name: 'Test', server: 'rtmps://example.test/live', streamKey: 'secret' }
     })).rejects.toThrow('cannot save the stream key safely');
   });
+  test('persists tall canvas source geometry without landscape clipping',async()=>{
+    await store.saveScenes([{id:'portrait',name:'Portrait',custom:true,layers:[{id:'source',type:'text',x:-2500,y:2800,width:1080,height:3840}]}],'portrait');
+    const loaded=await store.load();
+    expect(loaded.scenes[0].layers[0]).toMatchObject({x:-2500,y:2800,width:1080,height:3840});
+  });
+});
+
+test('multiple devices and mixer preferences survive a settings round trip',async()=>{
+ const dir=await fs.promises.mkdtemp(path.join(os.tmpdir(),'stream-inputs-'));
+ try{
+ const store=createSettingsStore(dir,{isEncryptionAvailable:()=>true});
+ const devices={cameraId:'cam-a',microphoneId:'mic-a',cameraIds:['cam-a','cam-b'],audioInputs:[{id:'mic-a',label:'A',gain:.5,muted:false},{id:'mic-b',label:'B',gain:.7,muted:true}],masterGain:.8,masterMuted:false};
+ await store.saveDevices(devices);expect((await store.load()).devices).toEqual(devices);
+ await store.saveScenes([{id:'custom',name:'Test',custom:true,layers:[{id:'c',type:'camera',deviceId:'cam-b'}]}],'custom');
+ expect((await store.load()).scenes[0].layers[0].deviceId).toBe('cam-b');
+ }finally{await fs.promises.rm(dir,{recursive:true,force:true});}
+
 });

@@ -158,3 +158,15 @@ describe('Liturgia Stream FFmpeg runtime', () => {
     expect(() => buildWebmOutputArgs()).toThrow('output URL is required');
   });
 });
+
+test('runtime verification excludes compiled encoders that cannot initialize',async()=>{
+ const {verifyRuntimeEncoders}=require('../ffmpegRuntime');
+ const result={available:true,executablePath:'ffmpeg',encoder:{id:'h264_nvenc'},supported:[{id:'h264_nvenc'},{id:'h264_amf'},{id:'libx264'}]};
+ const exec=jest.fn((_f,args,_o,cb)=>cb(args.includes('h264_nvenc')?new Error('no device'):null));
+ const checked=await verifyRuntimeEncoders(result,exec);
+ expect(checked.supported.map(x=>x.id)).toEqual(['h264_amf','libx264']);
+ expect(checked.encoder.id).toBe('h264_amf');
+ expect(exec).toHaveBeenCalledTimes(3);
+ expect(selectStreamingEncoder(checked,'auto')).toBe('h264_amf');
+ expect(()=>selectStreamingEncoder(checked,'h264_nvenc')).toThrow('not available');
+});

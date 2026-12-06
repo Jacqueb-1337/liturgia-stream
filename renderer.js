@@ -1,24 +1,21 @@
 const actionConfirmDialog = document.getElementById('action-confirm');
 const actionConfirmMessage = document.getElementById('action-confirm-message');
 const actionConfirmAccept = document.getElementById('action-confirm-accept');
-const actionConfirmExclude = document.getElementById('action-confirm-exclude');
 
-function chooseAction(message, acceptLabel, allowExcludeFacebook = false, allowPrimary = true) {
+function chooseAction(message, acceptLabel, allowPrimary = true) {
   if (actionConfirmDialog.open) return Promise.resolve('cancel');
   const previousFocus = document.activeElement;
   actionConfirmMessage.textContent = message;
   actionConfirmAccept.textContent = acceptLabel;
   actionConfirmAccept.hidden = !allowPrimary;
-  actionConfirmExclude.hidden = !allowExcludeFacebook;
   actionConfirmDialog.returnValue = 'cancel';
   return new Promise((resolve) => {
     actionConfirmDialog.addEventListener('close', () => {
-      actionConfirmExclude.hidden = true;
       actionConfirmAccept.hidden = false;
       resolve(actionConfirmDialog.returnValue || 'cancel');
       if (previousFocus?.isConnected) previousFocus.focus();
     }, { once: true });
-    actionConfirmDialog.showModal();
+    window.streamMotion.openDialog(actionConfirmDialog);
   });
 }
 function confirmAction(message, acceptLabel) {
@@ -62,10 +59,12 @@ let worshipStyleInstanceKey = '';
 let worshipStyleSaveTimer = null;
 let scenes = [];
 let activeSceneId = 'camera-program';
+let confirmedSceneId = 'camera-program';
 let liveSceneSnapshot = null;
 let liveProgramCanvas = null;
 let liveProgramContext = null;
 let sceneChangesPending = false;
+let previewArmedAt=0;
 let thumbnailLastDraw = 0;
 const sceneThumbnailCanvases = new Map();
 function cloneSceneForLive(scene) {
@@ -73,40 +72,58 @@ function cloneSceneForLive(scene) {
   if (clone?.custom) clone.layers = clone.layers.map(layer => ({ ...layer, id: 'live-' + layer.id }));
   return clone;
 }
-function markSceneChanged() {
-  if (outputActive && liveSceneSnapshot) {
-    sceneChangesPending = true;
-    const apply = document.getElementById('apply-scene-live');
-    if (apply) apply.hidden = false;
-  }
+function refreshSceneIndicators(){
+ const live=programScene(),preview=currentScene(),different=!!live&&live.id!==preview?.id;
+ const apply=document.getElementById('apply-scene-live');
+ if(apply)apply.hidden=!outputActive||!live||different||!sceneChangesPending;
+ for(const card of sceneList.children){
+  const onAir=live?.id===card.dataset.sceneId,armed=different&&card.dataset.sceneId===preview?.id;
+  card.classList.toggle('scene-on-air',onAir);card.classList.toggle('scene-armed',armed);const hint=card.querySelector('.scene-take-hint');if(hint){hint.setAttribute('aria-hidden',String(!armed));if(hint.textContent!=='Click again to set as program')hint.textContent='Click again to set as program';}card.setAttribute('aria-label',card.querySelector('.scene-name').textContent+(armed?(outputActive?', preview. Activate again to go live':', preview. Activate again to set as program'):onAir?(outputActive?', live':', program'):''));
+  const badge=card.querySelector('.scene-switch-badge');if(badge){const label=onAir?(outputActive?'LIVE':'PROGRAM'):'';badge.hidden=!label;if(badge.textContent!==label)badge.textContent=label;}
+ }
+ const status=document.getElementById('scene-program-status');
+ if(status){const label=live?(outputActive?'Live: ':'Program: ')+live.name+(different?' | Preview: '+preview.name:''):'Offline preview';if(status.textContent!==label)status.textContent=label;}
 }
-function applySceneChangesLive() {
-  liveSceneSnapshot = cloneSceneForLive(currentScene());
-  sceneChangesPending = false;
-  document.getElementById('apply-scene-live').hidden = true;
-  updateProgramReceivers();
+function markSceneChanged() {
+ sceneChangesPending=!!(outputActive&&liveSceneSnapshot&&JSON.stringify(cloneSceneForLive(currentScene()))!==JSON.stringify(liveSceneSnapshot));
+ refreshSceneIndicators();
+}
+function applySceneChangesLive(scene=currentScene()) {
+ if(!scene)return;confirmedSceneId=scene.id;
+ liveSceneSnapshot=cloneSceneForLive(scene);
+ sceneChangesPending=false;previewArmedAt=0;refreshSceneIndicators();updateProgramReceivers();applyScene();
 }
 
 let selectedDevices = { cameraId: '', microphoneId: '' };
 async function saveDeviceSelections() {
   try {
-    selectedDevices = await window.liturgiaStream.saveDevices(selectedDevices);
+    await window.liturgiaStream.saveDevices(JSON.parse(JSON.stringify(selectedDevices)));
   } catch (error) {
     const message = document.getElementById('video-message');
     if (message) message.textContent = `Could not save device selection: ${error.message}`;
   }
 }
 
-for (const tab of tabs) {
-  tab.addEventListener('click', () => {
-    tabs.forEach((item) => item.classList.toggle('active', item === tab));
-    pages.forEach((page) => page.classList.toggle('active', page.id === `page-${tab.dataset.page}`));
+for(const tab of tabs){
+ tab.addEventListener('click',()=>{
+  const target=Array.from(pages).find(page=>page.id==='page-'+tab.dataset.page);
+  if(!target)return;
+  if(target.classList.contains('active')){if(window.sceneInterfaceMotion.isExiting())window.sceneInterfaceMotion.cancel();window.programPip.syncPage(target.id==='page-live');return;}
+  if(target.id!=='page-live'&&document.getElementById('page-live').classList.contains('active'))window.programPip.detach();
+  void window.sceneInterfaceMotion.transition('tabs',()=>{
+    tabs.forEach(item=>item.classList.toggle('active',item===tab));
+    pages.forEach(page=>page.classList.toggle('active',page===target));
+    window.programPip.syncPage(target.id==='page-live');refreshSceneIndicators();
   });
+ });
 }
 
 function currentScene() {
   return scenes.find((scene) => scene.id === activeSceneId) || scenes[0] || null;
 }
+
+function confirmedScene(){return scenes.find(scene=>scene.id===confirmedSceneId)||scenes[0]||null;}
+function programScene(){return outputActive&&liveSceneSnapshot?liveSceneSnapshot:confirmedScene();}
 
 function sceneHasSource(scene, type) {
   return scene?.custom ? scene.layers.some((layer) => layer.type === type && layer.visible) :
@@ -124,7 +141,7 @@ function sendProgramSourceStyles(layer) {
 function updateProgramReceivers() {
   const scene = currentScene();
   const instance = instancesByKey.get(selectedInstanceKey);
-  const requested = instance?.url ? [scene, liveSceneSnapshot]
+  const requested = instance?.url ? [scene, programScene()]
     .filter(item => item?.custom)
     .flatMap(item => item.layers.filter(layer => ['program','widgets'].includes(layer.type) && layer.visible)) : [];
   const keep = new Set(requested.map((layer) => layer.id));
@@ -165,7 +182,7 @@ window.addEventListener('message', (event) => {
   }
   if (data.type === 'liturgia-stream-ready') {
     receiver.ready = true;
-    const layer = [currentScene(), liveSceneSnapshot]
+    const layer = [currentScene(), programScene()]
       .filter(item => item?.custom)
       .flatMap(item => item.layers)
       .find(item => item.id === data.layerId);
@@ -184,7 +201,8 @@ function selectedLayer() {
 }
 
 function applyScene() {
-  const scene = currentScene();
+  const scene = programScene();
+  if(currentScene()!==scene)void syncSceneCameras(currentScene());
   if (!scene) return;
   const hasProgram = sceneHasSource(scene, 'program') && (scene.custom
     ? scene.layers.some((layer) => layer.visible && layer.type === 'program' &&
@@ -192,7 +210,7 @@ function applyScene() {
        (layer.offlineMode==='preserve' && offlineProgramImages.get(layer.id)) ||
        (layer.offlineMode==='placeholder' && layer.offlineText)))
     : !!programFrame);
-  const hasCamera = sceneHasSource(scene, 'camera') && !!cameraStream;
+  const hasCamera=scene.custom?scene.layers.some(l=>l.visible&&l.type==='camera'&&cameraForLayer(l)):sceneHasSource(scene,'camera')&&!!cameraStream;void syncSceneCameras(scene);
   const hasOther = scene.custom && scene.layers.some((layer) => layer.visible && (layer.type === 'text' || layer.type === 'widgets' && !!programReceivers.get(layer.id)?.frame || (layer.type === 'image' && imageCache.get(layer.imagePath)?.complete)));
   preview.hidden = !hasProgram && !hasCamera && !hasOther;
   sceneCameraPreview.hidden = true;
@@ -246,7 +264,7 @@ function drawCustomLayer(ctx, layer) {
       ? programReceivers.get(layer.id)?.frame : null;
     if (layer.type === 'program' && incoming) rememberProgramFrame(layer,incoming);
     const source = incoming || (layer.type==='program' && layer.offlineMode==='preserve' ? offlineProgramImages.get(layer.id) : null) || (layer.type === 'camera' ?
-      (cameraStream && sceneCameraPreview.readyState >= 2 ? sceneCameraPreview : null) : layer.type==='image'?imageCache.get(layer.imagePath):null);
+      cameraForLayer(layer) : layer.type==='image'?imageCache.get(layer.imagePath):null);
     if (!source && layer.type==='program' && layer.offlineMode==='placeholder' && layer.offlineText) {
       ctx.fillStyle='#ffffff';ctx.font='600 52px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
       ctx.fillText(layer.offlineText,layer.x+layer.width/2,layer.y+layer.height/2,layer.width-32);
@@ -262,15 +280,20 @@ function drawCustomLayer(ctx, layer) {
       const sampleHeight = Math.max(1, remainingHeight / layer.zoom);
       const sampleX = sourceWidth * left + (remainingWidth - sampleWidth) * (.5 + layer.panX / 200);
       const sampleY = sourceHeight * top + (remainingHeight - sampleHeight) * (.5 + layer.panY / 200);
-      ctx.drawImage(source, sampleX, sampleY, sampleWidth, sampleHeight, layer.x, layer.y, layer.width, layer.height);
+      const scale=Math.min(layer.width/sampleWidth,layer.height/sampleHeight),dw=sampleWidth*scale,dh=sampleHeight*scale;ctx.drawImage(source,sampleX,sampleY,sampleWidth,sampleHeight,layer.x+(layer.width-dw)/2,layer.y+(layer.height-dh)/2,dw,dh);
     }
   }
   ctx.restore();
 }
 
-function paintScene(ctx, scene) {
+function paintScene(ctx,scene){
+ const r=logicalSize(ctx===liveProgramContext?ctx.canvas:sceneFormat);
+ ctx.save();ctx.setTransform(ctx.canvas.width/r.width,0,0,ctx.canvas.height/r.height,0,0);
+ try{paintSceneContent(ctx,scene,r.width,r.height);}finally{ctx.restore();}
+}
+function paintSceneContent(ctx, scene,W,H) {
   ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, 1920, 1080);
+  ctx.fillRect(0, 0, W, H);
   if (!scene) return;
   if (scene.custom) {
     for (const layer of scene.layers) drawCustomLayer(ctx, layer);
@@ -278,12 +301,12 @@ function paintScene(ctx, scene) {
   }
   const programActive = scene.programVisible && programFrame;
   const cameraActive = scene.cameraVisible && cameraStream && sceneCameraPreview.readyState >= 2;
-  if (programActive) drawContain(ctx, programFrame, 0, 0, 1920, 1080);
-  else if (cameraActive) drawCover(ctx, sceneCameraPreview, 0, 0, 1920, 1080);
+  if (programActive) drawContain(ctx, programFrame, 0, 0, W, H);
+  else if (cameraActive) drawCover(ctx, sceneCameraPreview, 0, 0, W, H);
   if (programActive && cameraActive) {
-    const width = Math.round(1920 * .32);
+    const width = Math.round(W * .32);
     const height = Math.round(width * 9 / 16);
-    const x = 1920 - width - 96;
+    const x = W - width - 96;
     const y = 54;
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,.55)';
@@ -295,19 +318,32 @@ function paintScene(ctx, scene) {
   }
 }
 
+let lastOperatorPreviewPaint=0;
+function paintOperatorPreview(canvas,context,scene){
+  if(!canvas.getClientRects().length)return;
+  const rect=canvas.getBoundingClientRect(),format=sceneFormat||{width:1920,height:1080},dpr=window.devicePixelRatio||1;
+  const scale=Math.min(1,rect.width*dpr/format.width,rect.height*dpr/format.height);
+  if(scale<=0)return;
+  const width=Math.max(1,Math.round(format.width*scale)),height=Math.max(1,Math.round(format.height*scale));
+  if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
+  paintScene(context,scene);
+}
 function drawPreview() {
-  const scene = currentScene();
-  paintScene(previewContext, scene);
-  if (scene?.custom && !customEditor.hidden) paintScene(editorContext, scene);
-  if (liveSceneSnapshot && liveProgramContext) paintScene(liveProgramContext, liveSceneSnapshot);
-  const now = performance.now();
+  const scene=currentScene(),now=performance.now();
+  const period=1000/Math.min(60,Math.max(5,sceneFormat?.fps||30));
+  if(now-lastOperatorPreviewPaint>=period){
+    lastOperatorPreviewPaint=now-((now-lastOperatorPreviewPaint)%period);
+    paintOperatorPreview(preview,previewContext,programScene());
+    if(scene?.custom&&!customEditor.hidden&&editorCanvas.getClientRects().length)paintOperatorPreview(editorCanvas,editorContext,scene);
+  }
+  if(!outputActive)restreamComment=null;
   if (now - thumbnailLastDraw > 300) {
     thumbnailLastDraw = now;
     for (const item of scenes) {
       const thumbnail = sceneThumbnailCanvases.get(item.id);
-      if (!thumbnail) continue;
+      if (!thumbnail || !thumbnail.getClientRects().length) continue;
       const context = thumbnail.getContext('2d');
-      context.save(); context.scale(thumbnail.width / 1920, thumbnail.height / 1080);
+      context.save();
       paintScene(context, item); context.restore();
     }
   }
@@ -342,11 +378,12 @@ function acceptProgramFrame(blob) {
 }
 
 function renderScenes() {
+  const savedScroll=sceneList.scrollTop;const focusedScene=document.activeElement?.closest(".scene-card")?.dataset.sceneId;
   sceneList.replaceChildren();
   sceneThumbnailCanvases.clear();
   for (const scene of scenes) {
     const button = document.createElement('button');
-    button.className = 'scene-card button secondary';
+    button.className = 'scene-card button secondary';button.dataset.sceneId=scene.id;
     button.classList.toggle('active', scene.id === activeSceneId);
     button.setAttribute('aria-pressed', scene.id === activeSceneId ? 'true' : 'false');
     const name = document.createElement('span');
@@ -359,48 +396,56 @@ function renderScenes() {
       : [scene.cameraVisible ? 'Camera' : '', scene.programVisible ? 'Liturgia Program' : ''].filter(Boolean).join(' + ') || 'No sources';
     const thumbnail = document.createElement('canvas');
     thumbnail.className = 'scene-thumbnail';
-    thumbnail.width = 192; thumbnail.height = 108;
+    const size=logicalSize();thumbnail.width=Math.max(1,Math.round(size.width/10));thumbnail.height=Math.max(1,Math.round(size.height/10));
     thumbnail.setAttribute('aria-hidden', 'true');
     sceneThumbnailCanvases.set(scene.id, thumbnail);
-    button.append(thumbnail, name, sources);
-    button.addEventListener('click', () => selectScene(scene.id));
+    const badge=document.createElement('span');badge.className='scene-switch-badge';badge.hidden=true;const frame=document.createElement('span');frame.className='scene-thumb-frame';const hint=document.createElement('span');hint.className='scene-take-hint';hint.textContent='Click again to set as program';hint.setAttribute('aria-hidden','true');frame.append(thumbnail,hint);button.append(frame,name,sources,badge);
+    button.addEventListener('click', (event) => selectScene(scene.id,event));
     sceneList.append(button);
   }
   applyScene();
   renderCustomEditor();
   updateProgramReceivers();
+  refreshSceneIndicators();
+  sceneList.scrollTop=savedScroll;
+  if(focusedScene){const button=[...sceneList.children].find(b=>b.dataset.sceneId===focusedScene);button?.focus({preventScroll:true});}
 }
 
-async function selectScene(sceneId) {
-  const selected = scenes.find((scene) => scene.id === sceneId);
-  if (!selected) return;
-  activeSceneId = sceneId;
-  renderScenes();
-  sceneMessage.textContent = `Previewing “${selected.name}”.`;
-  markSceneChanged();
-  await persistScenes();
+async function selectScene(sceneId,event) {
+ const selected=scenes.find(scene=>scene.id===sceneId);if(!selected)return;
+ if(sceneId===activeSceneId){
+  if(window.sceneInterfaceMotion?.isExiting()){window.sceneInterfaceMotion.cancel();return;}
+  if(programScene()?.id!==sceneId&&performance.now()-previewArmedAt>=250&&(!event||event.detail<2)){
+   applySceneChangesLive();sceneMessage.textContent=(outputActive?'Live: ':'Program: ')+selected.name;if(outputActive)streamStatusDetail.textContent='Live program switched to '+selected.name+'.';await persistScenes(true);
+  }
+  return;
+ }
+ const committed=await window.sceneInterfaceMotion.transition('scene',()=>{activeSceneId=sceneId;previewArmedAt=performance.now();selectedLayerId='';renderScenes();markSceneChanged();});
+ if(!committed||activeSceneId!==sceneId)return;
+ sceneMessage.textContent=programScene()?.id!==sceneId?'Previewing '+selected.name+(outputActive?'. Click again to take live.':'. Click again to set as program.'):'Selected '+selected.name+'.';
+ await persistScenes(true);
 }
 
 function newLayer(type) {
   const base = { id: crypto.randomUUID(), type, name: { program: 'Liturgia Program', widgets: 'Worship Widgets', camera: 'Camera', image: 'Image', text: 'Text' }[type],
-    x: 0, y: 0, width: 1920, height: 1080, cropLeft: 0, cropTop: 0, cropRight: 0, cropBottom: 0,
+    x: 0, y: 0, width: logicalSize().width, height: logicalSize().height, cropLeft: 0, cropTop: 0, cropRight: 0, cropBottom: 0,
     panX: 0, panY: 0, zoom: 1, opacity: 1, brightness: 100, contrast: 100, saturation: 100, hue: 0, visible: true, locked: false,
     text: type === 'text' ? 'Your text' : '', fontSize: 72, color: '#ffffff', imagePath: '', transparent: false, sourceStyles: {} };
-  if (type === 'widgets') Object.assign(base, { x: 0, y: 0, width: 1920, height: 1080, transparent: true });
+  if (type === 'widgets') Object.assign(base, { x: 0, y: 0, width: logicalSize().width, height: logicalSize().height, transparent: true });
   if (type === 'program') Object.assign(base, { offlineMode: 'none', offlineText: '' });
-  if (type === 'camera') Object.assign(base, { x: 1150, y: 60, width: 640, height: 360 });
-  if (type === 'text') Object.assign(base, { x: 160, y: 820, width: 1600, height: 150 });
+  if(type==='camera'){const {width:w,height:h}=logicalSize(),cw=Math.round(Math.min(w/3,h*.6)),ch=Math.round(cw*9/16);Object.assign(base,{x:Math.round(w*.932)-cw,y:Math.round(h/18),width:cw,height:ch});}
+  if(type==='text'){const {width:w,height:h}=logicalSize();Object.assign(base,{x:Math.round(w/12),y:Math.round(h*820/1080),width:Math.round(w*5/6),height:Math.round(h*150/1080)});}
   return base;
 }
 
-function persistScenes() {
+function persistScenes(quiet=false) {
   markSceneChanged();
   // Serialize edits so an earlier disk write cannot overwrite a newer drag or field change.
   const snapshot = JSON.parse(JSON.stringify(scenes));
-  const sceneId = activeSceneId;
+  const sceneId = confirmedScene()?.id||activeSceneId;
   sceneSaveQueue = sceneSaveQueue.catch(() => {}).then(async () => {
     await window.liturgiaStream.saveScenes(snapshot, sceneId);
-    sceneMessage.textContent = 'Scene saved.';
+    if(!quiet)sceneMessage.textContent = 'Scene saved.';
   }).catch((error) => { sceneMessage.textContent = `Could not save scene: ${error.message}`; });
   return sceneSaveQueue;
 }
@@ -417,7 +462,7 @@ function updateSelectionOutline() {
   const layer = selectedLayer();
   editorSelection.hidden = !layer || !layer.visible;
   if (!layer || !layer.visible) return;
-  const scaleX = 100 / 1920, scaleY = 100 / 1080;
+  const size=logicalSize();const scaleX=100/size.width,scaleY=100/size.height;
   Object.assign(editorSelection.style, {
     left: `${layer.x * scaleX}%`, top: `${layer.y * scaleY}%`,
     width: `${layer.width * scaleX}%`, height: `${layer.height * scaleY}%`
@@ -463,16 +508,16 @@ function editOfflineProgramLayer(id){
   offlineEditorLayerId=id;
   document.getElementById('offline-program-mode').value=layer.offlineMode||'none';
   document.getElementById('offline-program-text').value=layer.offlineText||'';
-  offlineEditor.showModal();
+  window.streamMotion.openDialog(offlineEditor);
 }
-document.getElementById('offline-program-close').onclick=()=>offlineEditor.close();
+document.getElementById('offline-program-close').onclick=()=>window.streamMotion.closeDialog(offlineEditor);
 document.getElementById('offline-program-save').onclick=()=>{
   const layer=currentScene()?.layers?.find(item=>item.id===offlineEditorLayerId);
   if(!layer)return;
   layer.offlineMode=document.getElementById('offline-program-mode').value;
   layer.offlineText=document.getElementById('offline-program-text').value.slice(0,500);
   if(layer.offlineMode==='preserve')void loadOfflineProgramFrame(layer);
-  offlineEditor.close();
+  window.streamMotion.closeDialog(offlineEditor);
   void persistScenes();
 };
 
@@ -586,7 +631,7 @@ async function openProgramDisplayPicker(layerId=null) {
     layerId?'Choose display for this Liturgia Program layer':'Add Liturgia Program layer';
   document.getElementById('program-picker-status').textContent='';
   document.getElementById('program-new-name').value='';
-  programPicker.showModal();
+  window.streamMotion.openDialog(programPicker);
   await refreshProgramDisplayProfiles();
   const list=document.getElementById('program-picker-list');
   list.replaceChildren();
@@ -646,11 +691,11 @@ function takeProgramProfile(profile) {
   layer.sourceStyles=structuredClone(profile.styles);
   Object.assign(layer,profile.layout||{});
   selectedLayerId=layer.id;
-  programPicker.close();
+  window.streamMotion.closeDialog(programPicker);
   renderScenes();
   void persistScenes();
 }
-document.getElementById('program-picker-close').onclick=()=>programPicker.close();
+document.getElementById('program-picker-close').onclick=()=>window.streamMotion.closeDialog(programPicker);
 document.getElementById('program-picker-select').onclick=()=>{
   const profile=programProfiles.find(p=>p.id===document.getElementById('program-picker-list').value);
   if(profile)takeProgramProfile(profile);
@@ -672,10 +717,10 @@ document.getElementById('program-picker-create').onclick=async()=>{
 };
 document.getElementById('program-style-change').onclick=()=>{
   const layerId=editingProgramLayerId;
-  programStyleDialog.close();
+  window.streamMotion.closeDialog(programStyleDialog);
   void openProgramDisplayPicker(layerId);
 };
-document.getElementById('program-style-close').onclick=()=>programStyleDialog.close();
+document.getElementById('program-style-close').onclick=()=>window.streamMotion.closeDialog(programStyleDialog);
 programStyleDialog.addEventListener('close',()=>{editingProgramLayerId=null;editingProgramRevision=null});
 programStyleFrame.addEventListener('load',initProgramEditorContent);
 async function editProgramLayer(id) {
@@ -688,13 +733,13 @@ async function editProgramLayer(id) {
   editingProgramRevision=profile.revision;
   document.getElementById('program-style-title').textContent=profile.name + ' · Worship display';
   document.getElementById('program-style-status').textContent='Uses Worship’s original text styling editor. This display is shared between computers. Changes stay in Stream Preview until taken live.';
-  programStyleDialog.showModal();
+  window.streamMotion.openDialog(programStyleDialog);
   initProgramEditorContent();
 }
 window.addEventListener('message', async event=>{
   if(event.source!==programStyleFrame.contentWindow || !programStyleDialog.open)return;
   const data=event.data;
-  if(data?.type==='liturgia-program-style-close'){programStyleDialog.close();return}
+  if(data?.type==='liturgia-program-style-close'){window.streamMotion.closeDialog(programStyleDialog);return}
   if(data?.type!=='liturgia-program-style-save')return;
   const layer=currentScene()?.layers?.find(l=>l.id===editingProgramLayerId);
   const profile=profileForLayer(layer);
@@ -711,7 +756,7 @@ window.addEventListener('message', async event=>{
       styles,expectedRevision:editingProgramRevision
     });
     await refreshProgramDisplayProfiles();
-    programStyleDialog.close();
+    window.streamMotion.closeDialog(programStyleDialog);
     status.textContent='Saved on Worship.';
   } catch(error){status.textContent='Could not save: '+error.message}
 });
@@ -719,7 +764,7 @@ programProfilePollingTimer=window.setInterval(()=>{void refreshProgramDisplayPro
 
 function renderCustomEditor() {
   const scene = currentScene();
-  customEditor.hidden = !scene?.custom;
+  customEditor.hidden = !scene?.custom; document.getElementById("reset-builtin-scene").hidden=!isBuiltinScene(scene); document.getElementById("remove-custom-scene").hidden=isBuiltinScene(scene);
   if (!scene?.custom) return;
   document.getElementById('custom-scene-name').value = scene.name;
   if (!scene.layers.some((layer) => layer.id === selectedLayerId)) selectedLayerId = scene.layers.at(-1)?.id || '';
@@ -729,13 +774,13 @@ function renderCustomEditor() {
     if (layer.type === 'image') loadLayerImage(layer.imagePath);
     if (layer.type === 'program' && layer.offlineMode==='preserve')void loadOfflineProgramFrame(layer);
     const row = document.createElement('div');
-    row.className = 'layer-row';
+    row.className = 'layer-row';row.dataset.layerId=layer.id;const actions=document.createElement('div');actions.className='source-actions';const editing=layerList.classList.contains('source-editing');actions.inert=editing;
     row.classList.toggle('selected', layer.id === selectedLayerId);
     const select = document.createElement('button');
     select.className = 'button secondary layer-select';
     select.textContent = layer.name;
     select.title = 'Select layer';
-    select.addEventListener('click', () => { selectedLayerId = layer.id; renderCustomEditor(); });
+    select.addEventListener('click', () => {if(selectedLayerId===layer.id)return;void window.sceneInterfaceMotion.transition('properties',()=>{if(currentScene()!==scene)return;selectedLayerId=layer.id;renderCustomEditor();});});
     select.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       selectedLayerId = layer.id;
@@ -752,7 +797,7 @@ function renderCustomEditor() {
       button.title = title;
       button.setAttribute('aria-label', `${title} ${layer.name}`);
       button.onclick = callback;
-      row.append(button);
+      button.style.setProperty('--action-index',actions.children.length);actions.append(button);
     };
     row.append(select);
     if (layer.type === 'program') {
@@ -775,14 +820,29 @@ function renderCustomEditor() {
       [scene.layers[index], scene.layers[index - 1]] = [scene.layers[index - 1], scene.layers[index]];
       renderCustomEditor(); persistScenes();
     });
-    layerList.append(row);
+    const trash=document.createElement('button');trash.type='button';trash.className='source-trash button';trash.title='Remove '+layer.name;trash.setAttribute('aria-label',trash.title);trash.innerHTML='<i class="fa-solid fa-trash-can"></i>';trash.inert=!editing;
+    trash.onclick=()=>{
+      if(currentScene()!==scene)return;
+      cancelSourceDrag();
+      const before=new Map([...layerList.children].map(r=>[r.dataset.layerId,r.getBoundingClientRect().top]));
+      const ghost=reducedSourceMotion()?null:sourceGhost(row);
+      scene.layers=scene.layers.filter(x=>x.id!==layer.id);
+      if(selectedLayerId===layer.id)selectedLayerId='';
+      renderScenes();persistScenes();
+      if(ghost){
+        sourceFlip(before,[...layerList.children]);
+        const anim=ghost.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.92)'}],{duration:230,easing:'cubic-bezier(.2,.8,.2,1)',fill:'forwards'});
+        anim.finished.catch(()=>{}).finally(()=>ghost.remove());
+      }
+    };
+    row.append(actions,trash);layerList.append(row);
   }
   const layer = selectedLayer();
-  layerProperties.hidden = !layer || layer.type === 'program';
-  customEditor.classList.toggle('program-source-selected', layer?.type === 'program');
+  layerProperties.hidden = !layer;
+  customEditor.classList.add('program-source-selected');
   worshipStyleController.setLayer(null);
   if (layer) {
-    document.getElementById('layer-name').value = layer.name;
+    document.getElementById('layer-name').value = layer.name;renderLayerCameraDevice(layer);
     document.getElementById('layer-text').value = layer.text;
     for (const id of ['layer-text', 'layer-text-label', 'layer-font-size-label', 'layer-color-label']) document.getElementById(id).hidden = layer.type !== 'text';
     document.getElementById('layer-color').value = layer.color;
@@ -807,15 +867,17 @@ document.getElementById('create-custom-scene').addEventListener('click', () => {
   const scene = { id: crypto.randomUUID(), name: `Custom Scene ${scenes.filter((item) => item.custom).length + 1}`,
     custom: true, cameraVisible: false, programVisible: false, layers: [newLayer('program')] };
   scenes.push(scene);
-  activeSceneId = scene.id;
+  activeSceneId = scene.id;previewArmedAt=performance.now();
   selectedLayerId = scene.layers[0].id;
   renderScenes();
   persistScenes();
 });
 document.getElementById('remove-custom-scene').addEventListener('click', async () => {
   const scene = currentScene();
-  if (!scene?.custom || !(await confirmAction(`Delete “${scene.name}”?`, 'Delete scene'))) return;
+  if (!scene?.custom || isBuiltinScene(scene) || !(await confirmAction(`Delete “${scene.name}”?`, 'Delete scene'))) return;
+  if(outputActive&&programScene()?.id===scene.id){sceneMessage.textContent='Switch the live program before deleting this scene.';return;}
   scenes = scenes.filter((item) => item !== scene);
+  if(confirmedSceneId===scene.id)confirmedSceneId=scenes[0]?.id;
   activeSceneId = scenes[0].id;
   selectedLayerId = '';
   renderScenes();
@@ -827,17 +889,14 @@ document.getElementById('custom-scene-name').addEventListener('change', (event) 
   scene.name = event.target.value.trim().slice(0, 48) || scene.name;
   renderScenes(); persistScenes();
 });
-document.getElementById('add-layer').addEventListener('click', () => {
+window.createSourceAddMenu(document.getElementById('add-layer'), type => {
   const scene = currentScene();
   if (!scene?.custom || scene.layers.length >= 20) { sceneMessage.textContent = 'Maximum of 20 layers reached.'; return; }
-  const type=document.getElementById('add-layer-type').value;
   if(type==='program' && profileServiceKey()){
     void openProgramDisplayPicker();return;
   }
-  const layer = newLayer(type);
-  scene.layers.push(layer);
-  selectedLayerId = layer.id;
-  renderScenes(); persistScenes();
+  const layer = newLayer(type);if(type==='camera')layer.deviceId=selectedDevices.cameraId||cameraIds()[0]||'';
+  void window.sceneInterfaceMotion.transition('source',()=>{if(currentScene()!==scene)return;scene.layers.push(layer);selectedLayerId=layer.id;renderScenes();persistScenes();});
 });
 document.getElementById('layer-transparent').addEventListener('change', (event) => {
   const layer = selectedLayer();
@@ -870,7 +929,7 @@ for (const input of layerProperties.querySelectorAll('[data-layer-field]')) {
     const value = Number(input.value);
     if (!Number.isFinite(value)) return;
     const bounds = {
-      x: [-1920, 3840], y: [-1080, 2160], width: [20, 3840], height: [20, 2160],
+      x: [-3840, 3840], y: [-3840, 3840], width: [20, 3840], height: [20, 3840],
       cropLeft: [0, .95], cropTop: [0, .95], cropRight: [0, .95], cropBottom: [0, .95],
       panX: [-100, 100], panY: [-100, 100], zoom: [1, 5], opacity: [0, 1], fontSize: [8, 300],
       brightness: [0, 200], contrast: [0, 200], saturation: [0, 200], hue: [-180, 180]
@@ -883,14 +942,14 @@ for (const input of layerProperties.querySelectorAll('[data-layer-field]')) {
 }
 document.getElementById('layer-fit').onclick = () => {
   const layer = selectedLayer(); if (!layer) return;
-  Object.assign(layer, { x: 0, y: 0, width: 1920, height: 1080 });
+  Object.assign(layer, { x: 0, y: 0, width: logicalSize().width, height: logicalSize().height });
   if(layer.type==='program')syncProgramLayerLayout(layer);
   renderCustomEditor(); persistScenes();
 };
 document.getElementById('layer-center').onclick = () => {
   const layer = selectedLayer(); if (!layer) return;
-  layer.x = Math.round((1920 - layer.width) / 2);
-  layer.y = Math.round((1080 - layer.height) / 2);
+  layer.x = Math.round((logicalSize().width - layer.width) / 2);
+  layer.y = Math.round((logicalSize().height - layer.height) / 2);
   if(layer.type==='program')syncProgramLayerLayout(layer);
   renderCustomEditor(); persistScenes();
 };
@@ -899,7 +958,7 @@ function duplicateSelectedLayer() {
   if (!scene?.custom || !layer) return;
   if (scene.layers.length >= 20) { sceneMessage.textContent = 'Maximum of 20 layers reached.'; return; }
   const copy = { ...layer, id: crypto.randomUUID(), name: `${layer.name} copy`.slice(0, 48),
-    x: Math.min(3840, layer.x + 40), y: Math.min(2160, layer.y + 40) };
+    x: Math.min(3840, layer.x + 40), y: Math.min(3840, layer.y + 40) };
   scene.layers.splice(scene.layers.indexOf(layer) + 1, 0, copy);
   selectedLayerId = copy.id;
   renderScenes(); persistScenes();
@@ -923,7 +982,7 @@ document.getElementById('choose-layer-image').onclick = async () => {
 let pointerDrag = null;
 function pointerCanvasPosition(event) {
   const rect = editorInteraction.getBoundingClientRect();
-  return { x: (event.clientX - rect.left) * 1920 / rect.width, y: (event.clientY - rect.top) * 1080 / rect.height };
+  const size=logicalSize();return {x:(event.clientX-rect.left)*size.width/rect.width,y:(event.clientY-rect.top)*size.height/rect.height};
 }
 editorInteraction.addEventListener('pointerdown', (event) => {
   const scene = currentScene();
@@ -937,7 +996,10 @@ editorInteraction.addEventListener('pointerdown', (event) => {
   selectedLayerId = layer.id;
   renderCustomEditor();
   if (layer.locked) return;
-  const resize = x >= layer.x + layer.width - 30 && y >= layer.y + layer.height - 30;
+  const bounds=editorInteraction.getBoundingClientRect(),size=logicalSize();
+  const hitWidth=Math.min(layer.width,16*size.width/Math.max(1,bounds.width));
+  const hitHeight=Math.min(layer.height,16*size.height/Math.max(1,bounds.height));
+  const resize = x >= layer.x + layer.width - hitWidth && y >= layer.y + layer.height - hitHeight;
   pointerDrag = { id: layer.id, x, y, original: { x: layer.x, y: layer.y, width: layer.width, height: layer.height }, resize };
   editorInteraction.setPointerCapture(event.pointerId);
 });
@@ -949,10 +1011,10 @@ editorInteraction.addEventListener('pointermove', (event) => {
   const dx = Math.round(x - pointerDrag.x), dy = Math.round(y - pointerDrag.y);
   if (pointerDrag.resize) {
     layer.width = Math.max(20, Math.min(3840, pointerDrag.original.width + dx));
-    layer.height = Math.max(20, Math.min(2160, pointerDrag.original.height + dy));
+    layer.height = Math.max(20, Math.min(3840, pointerDrag.original.height + dy));
   } else {
-    layer.x = Math.max(-1920, Math.min(3840, pointerDrag.original.x + dx));
-    layer.y = Math.max(-1080, Math.min(2160, pointerDrag.original.y + dy));
+    layer.x = Math.max(-3840, Math.min(3840, pointerDrag.original.x + dx));
+    layer.y = Math.max(-3840, Math.min(3840, pointerDrag.original.y + dy));
   }
   const snapping=event.shiftKey?'grid':event.ctrlKey?'align':null;
   const grid=document.getElementById('editor-snap-grid');
@@ -960,12 +1022,12 @@ editorInteraction.addEventListener('pointermove', (event) => {
   grid.hidden=snapping!=='grid';
   guides.hidden=snapping!=='align';
   if(snapping){
-    const adjusted=window.liturgiaSnap.snapBounds({...layer,id:layer.id},currentScene(),snapping);
+    const adjusted=window.liturgiaSnap.snapBounds({...layer,id:layer.id},{...currentScene(),canvasWidth:logicalSize().width,canvasHeight:logicalSize().height},snapping);
     if(pointerDrag.resize){layer.width=adjusted.width;layer.height=adjusted.height}
     else {layer.x=adjusted.x;layer.y=adjusted.y}
     if(snapping==='align') {
-      guides.querySelector('.guide-x').style.left=adjusted.guideX==null?'-100%':(adjusted.guideX/1920*100)+'%';
-      guides.querySelector('.guide-y').style.top=adjusted.guideY==null?'-100%':(adjusted.guideY/1080*100)+'%';
+      guides.querySelector('.guide-x').style.left=adjusted.guideX==null?'-100%':(adjusted.guideX/logicalSize().width*100)+'%';
+      guides.querySelector('.guide-y').style.top=adjusted.guideY==null?'-100%':(adjusted.guideY/logicalSize().height*100)+'%';
     }
   }
   updateSelectionOutline();
@@ -995,14 +1057,14 @@ editorInteraction.addEventListener('contextmenu', (event) => {
 
 const layerMenu = document.getElementById('layer-context-menu');
 function showLayerMenu(event) {
-  layerMenu.hidden = false;
+  window.streamMotion.show(layerMenu,true);
   layerMenu.style.left = `${Math.min(event.clientX, window.innerWidth - layerMenu.offsetWidth - 8)}px`;
   layerMenu.style.top = `${Math.min(event.clientY, window.innerHeight - layerMenu.offsetHeight - 8)}px`;
   layerMenu.querySelector('[data-menu-action="edit"]').focus();
 }
 layerMenu.addEventListener('click', (event) => {
   const action = event.target.closest('[data-menu-action]')?.dataset.menuAction;
-  layerMenu.hidden = true;
+  window.streamMotion.show(layerMenu,false);
   if (action === 'edit') {
     if (selectedLayer()?.type === 'program') void editProgramLayer(selectedLayerId);
     else layerProperties.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -1012,10 +1074,10 @@ layerMenu.addEventListener('click', (event) => {
   if (action === 'remove') document.getElementById('layer-remove').click();
 });
 document.addEventListener('pointerdown', (event) => {
-  if (!layerMenu.contains(event.target)) layerMenu.hidden = true;
+  if (!layerMenu.contains(event.target)) window.streamMotion.show(layerMenu,false);
 });
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') layerMenu.hidden = true;
+  if (event.key === 'Escape') window.streamMotion.show(layerMenu,false);
   const typing = event.target instanceof HTMLElement &&
     (event.target.matches('input, textarea, select, [contenteditable="true"]'));
   if (typing) return;
@@ -1039,8 +1101,8 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'ArrowRight') layer.x += amount;
   if (event.key === 'ArrowUp') layer.y -= amount;
   if (event.key === 'ArrowDown') layer.y += amount;
-  layer.x = Math.max(-1920, Math.min(3840, layer.x));
-  layer.y = Math.max(-1080, Math.min(2160, layer.y));
+  layer.x = Math.max(-3840, Math.min(3840, layer.x));
+  layer.y = Math.max(-3840, Math.min(3840, layer.y));
   if(layer.type==='program')syncProgramLayerLayout(layer);
   renderCustomEditor();
   persistScenes();
@@ -1149,14 +1211,14 @@ function renderInstances(items) {
       : 'Looking for Worship';
 
   if (!list.length) {
-    instanceList.innerHTML = '<p class="muted">No Worship output found yet. Make sure Worship is open and connected to this network.</p>';
+    const empty=document.createElement("p");empty.className="muted";empty.dataset.id="empty";empty.textContent="No Worship output found yet. Make sure Worship is open and connected to this network.";window.streamMotion.syncList(instanceList,[empty]);
     return;
   }
 
-  instanceList.replaceChildren();
+  const desired=[];
   for (const instance of list) {
     const row = document.createElement('div');
-    row.className = 'instance-row';
+    row.className = 'instance-row';row.dataset.id=instance.key;
     const title = document.createElement('span');
     title.className = 'instance-title';
     title.textContent = instance.name;
@@ -1170,8 +1232,9 @@ function renderInstances(items) {
       ? 'Connected' : 'Connect';
     button.addEventListener('click', () => connectToInstance(instance.key));
     row.append(title, meta, button);
-    instanceList.append(row);
+    desired.push(row);
   }
+  window.streamMotion.syncList(instanceList,desired);
 }
 
 window.liturgiaStream.onWorshipInstances(renderInstances);
@@ -1190,7 +1253,7 @@ async function refreshVideoDevices() {
   const previous = select.value || selectedDevices.cameraId || '';
   select.replaceChildren(new Option(cameras.length ? 'Choose a camera' : 'No camera found', ''));
   for (const device of cameras) select.add(new Option(device.label || 'Camera', device.deviceId));
-  if (cameras.some((device) => device.deviceId === previous)) select.value = previous;
+  if (cameras.some((device) => device.deviceId === previous)) select.value = previous;renderMediaDeviceLists();renderLayerCameraDevice(selectedLayer());
   document.getElementById('video-message').textContent = cameras.length
     ? `${cameras.length} camera ${cameras.length === 1 ? 'device' : 'devices'} found.`
     : 'No camera found. Connect a webcam or capture card, then refresh.';
@@ -1198,7 +1261,7 @@ async function refreshVideoDevices() {
 document.getElementById('refresh-video').addEventListener('click', refreshVideoDevices);
 document.getElementById('enable-video').addEventListener('click', async () => {
   try {
-    cameraStream?.getTracks().forEach((track) => track.stop());
+    if(outputActive){document.getElementById('video-message').textContent='Stop streaming before testing a camera.';return;}
     cameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
     await refreshVideoDevices();
     const video = document.getElementById('camera-preview');
@@ -1211,24 +1274,6 @@ document.getElementById('enable-video').addEventListener('click', async () => {
     document.getElementById('video-message').textContent = `Camera access failed: ${error.message}`;
   }
 });
-document.getElementById('video-device').addEventListener('change', async (event) => {
-  selectedDevices.cameraId = event.target.value;
-  await saveDeviceSelections();
-  if (!event.target.value) return;
-  try {
-    cameraStream?.getTracks().forEach((track) => track.stop());
-    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: event.target.value } }, audio: false });
-    const video = document.getElementById('camera-preview');
-    video.srcObject = cameraStream;
-    sceneCameraPreview.srcObject = cameraStream;
-    applyScene();
-    video.hidden = false;
-    document.getElementById('video-message').textContent = 'Camera preview is active.';
-  } catch (error) {
-    document.getElementById('video-message').textContent = `Could not start this camera: ${error.message}`;
-  }
-});
-
 let audioStream = null;
 let audioContext = null;
 let meterFrame = 0;
@@ -1240,7 +1285,7 @@ async function refreshAudioDevices() {
   const previous = select.value || selectedDevices.microphoneId || '';
   select.replaceChildren(new Option(microphones.length ? 'Choose a microphone' : 'No microphone found', ''));
   for (const device of microphones) select.add(new Option(device.label || 'Microphone', device.deviceId));
-  if (microphones.some((device) => device.deviceId === previous)) select.value = previous;
+  if (microphones.some((device) => device.deviceId === previous)) select.value = previous;renderMediaDeviceLists();
   document.getElementById('audio-message').textContent = microphones.length
     ? `${microphones.length} microphone ${microphones.length === 1 ? 'device' : 'devices'} found.`
     : 'No microphone found. Connect a microphone, then refresh.';
@@ -1275,25 +1320,13 @@ async function startMicrophoneMeter(deviceId) {
 document.getElementById('refresh-audio').addEventListener('click', refreshAudioDevices);
 document.getElementById('enable-audio').addEventListener('click', async () => {
   try {
-    await startMicrophoneMeter(document.getElementById('audio-device').value);
+    if(outputActive){document.getElementById('audio-message').textContent='Use the mixer while streaming.';return;}await startMicrophoneMeter(document.getElementById('audio-device').value);
     await refreshAudioDevices();
     document.getElementById('audio-message').textContent = 'Microphone is active. Speak to check the level meter.';
   } catch (error) {
     document.getElementById('audio-message').textContent = `Microphone access failed: ${error.message}`;
   }
 });
-document.getElementById('audio-device').addEventListener('change', async (event) => {
-  selectedDevices.microphoneId = event.target.value;
-  await saveDeviceSelections();
-  if (!event.target.value) return;
-  try {
-    await startMicrophoneMeter(event.target.value);
-    document.getElementById('audio-message').textContent = 'Microphone is active. Speak to check the level meter.';
-  } catch (error) {
-    document.getElementById('audio-message').textContent = `Could not start this microphone: ${error.message}`;
-  }
-});
-
 const presetOutput = {
   '720p30': { width: 1280, height: 720, fps: 30 },
   '1080p30': { width: 1920, height: 1080, fps: 30 },
@@ -1307,74 +1340,35 @@ const destinationEditor = document.getElementById('destination-editor');
 const destinationEditorForm = document.getElementById('destination-editor-form');
 let editingDestinationId = null;
 let destinations = [];
+let restreamHealth = {channels:[]};
+let restreamRefreshPending = false;
+let restreamFeedSince = 0;
+const restreamChannelBusy = new Set();
 const destinationStates = new Map();
 const destinationErrors = new Map();
-const facebookIngestionStates = new Map();
-const facebookRecoveryMessages = new Map();
 let pendingSavedStreamConfig = null;
 
 function destinationState(id) {
   return destinationStates.get(id) || 'offline';
 }
-function destinationDisplayState(item) {
-  const current = destinationState(item.id);
-  if (current !== 'live' || !isFacebookDestination(item)) return current;
-  return ['receiving','broadcasting'].includes(facebookIngestionStates.get(item.id))
-    ? 'live' : 'unconfirmed';
-}
-function destinationDisplayText(item) {
-  const state = destinationState(item.id);
-  if (state === 'reconnecting') return 'Retrying every 2s';
-  if (state === 'connecting') return 'Connecting';
-  if (state === 'offline') return 'Offline';
-  if (state !== 'live') return 'Not sending';
-  if (!isFacebookDestination(item)) return 'Sending data';
-  const meta = facebookIngestionStates.get(item.id);
-  if (meta === 'broadcasting') return 'Publicly live (Producer)';
-  if (meta === 'broadcasting-preview-error') return 'Live · Playback error';
-  if (meta === 'receiving') return 'Facebook receiving';
-  if (meta === 'awaiting') {
-    const recovery = facebookRecoveryMessages.get(item.id);
-    if (recovery?.state === 'reconnecting') return 'Facebook waiting · Reconnecting';
-    if (recovery?.state === 'waiting' || recovery?.state === 'error') return 'Facebook waiting · Auto-retrying';
-    return 'Sending data · Facebook waiting';
-  }
-  if (meta === 'preview-error') {
-    const recovery = facebookRecoveryMessages.get(item.id);
-    return recovery ? 'Playback error · Auto-retrying' : 'Sending data · Playback error';
-  }
-  return 'Sending data · Facebook unverified';
-}
-function isFacebookDestination(item) {
-  if (!item) return false;
-  // User-provided labels and standard Meta ingest hostnames must both work.
-  if (/facebook|meta live/i.test(String(item.name || ''))) return true;
-  try { return /(^|\.)(facebook\.com|fbcdn\.net)$/i.test(new URL(item.server).hostname); }
-  catch (_) { return false; }
-}
-async function openManualFacebookProducer(item) {
-  if (!item || !isFacebookDestination(item)) return;
-  try { await window.liturgiaStream.openFacebookProducer('manual', item.id); }
-  catch (error) { destinationStatus.textContent = 'Could not open Facebook Producer: ' + error.message; }
-}
+function destinationDisplayState(item) { return destinationState(item.id); }
+function destinationDisplayText(item) { return ({reconnecting:'Retrying every 2s',connecting:'Connecting',offline:'Offline',live:'Sending data'})[destinationState(item.id)] || 'Not sending'; }
 function renderDestinationCards() {
-  destinationGrid.replaceChildren();
+  refreshSceneIndicators();
+  const desired=[];
   for (const item of destinations) {
     const tile = document.createElement('div');
-    tile.className = 'destination-tile';
+    tile.className = 'destination-tile';tile.dataset.id=item.id;
     const open = document.createElement('button');
     open.type = 'button';
     open.className = 'destination-connect';
     open.setAttribute('aria-label', 'Connect or disconnect ' + item.name);
     const name = document.createElement('strong');
-    name.textContent = item.name;
+    name.textContent = item.id === 'restream-account' ? 'Restream shared feed' : item.name;
     const state = document.createElement('span');
     state.className = 'destination-state destination-state-' + destinationDisplayState(item);
     const current = destinationState(item.id);
-    state.textContent = destinationDisplayText(item) +
-      (isFacebookDestination(item) ? ' · open Producer' :
-        (current === 'offline' ? ' · click to connect' : ' · click to disconnect'));
-    open.setAttribute('aria-label', isFacebookDestination(item) ? 'Open Facebook Producer for ' + item.name : 'Connect or disconnect ' + item.name);
+    state.textContent = destinationDisplayText(item) + (current === 'offline' ? ' · click to connect' : ' · click to disconnect');
     const host = document.createElement('small');
     if (current === 'reconnecting' && destinationErrors.has(item.id)) {
       const failure = document.createElement('small');
@@ -1384,7 +1378,7 @@ function renderDestinationCards() {
     }
     try { host.textContent = new URL(item.server).hostname; } catch (_) { host.textContent = 'RTMP destination'; }
     open.append(name, host, state);
-    open.addEventListener('click', () => { if (isFacebookDestination(item)) void openManualFacebookProducer(item); else void toggleDestination(item.id); });
+    open.addEventListener('click', () => { void toggleDestination(item.id); });
     const actions = document.createElement('div');
     actions.className = 'destination-tile-actions';
     const edit = document.createElement('button');
@@ -1398,8 +1392,9 @@ function renderDestinationCards() {
     remove.addEventListener('click', () => { void deleteDestination(item.id); });
     actions.append(edit, remove);
     tile.append(open, actions);
-    destinationGrid.append(tile);
+    desired.push(item.id==="restream-account"?groupRestream(tile,false):tile);
   }
+
   const add = document.createElement('button');
   add.type = 'button'; add.className = 'destination-add';
   add.setAttribute('aria-label', 'Add streaming destination');
@@ -1407,9 +1402,29 @@ function renderDestinationCards() {
   const label = document.createElement('small'); label.textContent = 'Add destination';
   add.append(plus, label);
   add.addEventListener('click', () => openDestinationEditor(null));
-  destinationGrid.append(add);
+  add.dataset.id="add-destination";desired.push(add);window.streamMotion.syncList(destinationGrid,desired);
+  renderRestreamWarnings();
+  restreamInsightUpdate();
   if (typeof renderLiveDestinations === 'function') renderLiveDestinations();
 }
+
+const destinationService = document.getElementById('destination-service');
+const editorStatus = document.getElementById('destination-editor-status');
+let linkingRestream = false;
+function updateDestinationService() {
+  const r = destinationService.value === 'restream', linked = destinations.some(d => d.id === 'restream-account');
+  const el = id => document.getElementById(id);
+  el('destination-manual-fields').hidden = r;
+  el('destination-restream-fields').hidden = !r;
+  for (const id of ['destination-name','stream-server','stream-key']) el(id).disabled = r;
+  el('restream-signup').hidden = !r || linked;
+  el('restream-login-help').hidden = linked;
+  el('restream-manage').hidden = el('restream-reconnect').hidden = !linked;
+  el('restream-account-description').textContent = linked ? 'Your Restream account is connected. Manage channels on Restream.' : 'Use your own Restream account to stream to multiple channels. A free account supports two destinations.';
+  saveDestinationButton.textContent = r ? (linked ? 'Done' : 'Connect account') : 'Save destination';
+  editorStatus.textContent = '';
+}
+destinationService.addEventListener('change', updateDestinationService);
 
 function openDestinationEditor(id) {
   editingDestinationId = id;
@@ -1420,18 +1435,35 @@ function openDestinationEditor(id) {
   document.getElementById('stream-key').value = '';
   document.getElementById('stream-key').placeholder = item?.keySaved ? 'Saved securely · leave blank to keep' : 'Enter stream key';
   document.getElementById('delete-destination-in-editor').hidden = !item;
-  destinationEditor.showModal();
-  document.getElementById('destination-name').focus();
+  destinationService.value = item?.id === 'restream-account' ? 'restream' : 'custom';
+  destinationService.disabled = Boolean(item);
+  updateDestinationService();
+  window.streamMotion.openDialog(destinationEditor);
+  (item ? saveDestinationButton : destinationService).focus();
 }
-function closeDestinationEditor() { destinationEditor.close(); editingDestinationId = null; }
+async function connectRestreamDestination() {
+  if (linkingRestream) return;
+  linkingRestream = true;
+  saveDestinationButton.disabled = destinationService.disabled = true;
+  document.getElementById('restream-reconnect').disabled = true;
+  editorStatus.textContent = 'Waiting for authorization in your browser. Liturgia Stream will reopen after you approve access.';
+  try { await window.liturgiaStream.linkRestream(); await refreshDestinationList(); linkingRestream = false; closeDestinationEditor(); destinationStatus.textContent = 'Restream account connected.'; }
+  catch (error) { editorStatus.textContent = error.message + ' Retry connecting, or create a free account if you do not have one.'; }
+  finally { linkingRestream = false; saveDestinationButton.disabled = false; destinationService.disabled = Boolean(editingDestinationId); document.getElementById('restream-reconnect').disabled = false; }
+}
+for (const [id,page] of [['restream-signup','signup'],['restream-manage','dashboard']]) document.getElementById(id).onclick=()=>window.liturgiaStream.openRestreamDashboard(page).catch(e=>editorStatus.textContent=e.message);
+document.getElementById('restream-reconnect').onclick=()=>void connectRestreamDestination();
+function closeDestinationEditor() { if (linkingRestream) void window.liturgiaStream.cancelRestreamLink(); window.streamMotion.closeDialog(destinationEditor); editingDestinationId = null; }
 document.getElementById('destination-editor-close').addEventListener('click', closeDestinationEditor);
 document.getElementById('cancel-destination-edit').addEventListener('click', closeDestinationEditor);
-destinationEditor.addEventListener('close', () => { editingDestinationId = null; });
+destinationEditor.addEventListener('close', () => { if (linkingRestream) void window.liturgiaStream.cancelRestreamLink(); editingDestinationId = null; });
 
 async function refreshDestinationList() {
   const config = await window.liturgiaStream.getConfig();
   destinations = Array.isArray(config.destinations) ? config.destinations : [];
+  if (!hasRestreamAccount()) restreamHealth={channels:[]};
   renderDestinationCards();
+  void refreshRestreamHealth();
   return config;
 }
 
@@ -1454,6 +1486,11 @@ document.getElementById('delete-destination-in-editor').addEventListener('click'
 
 destinationEditorForm.addEventListener('submit', async event => {
   event.preventDefault();
+  if (destinationService.value === 'restream') {
+    if (destinations.some(d => d.id === 'restream-account')) closeDestinationEditor();
+    else await connectRestreamDestination();
+    return;
+  }
   saveDestinationButton.disabled = true;
   try {
     const saved = await window.liturgiaStream.saveDestination({
@@ -1478,14 +1515,18 @@ async function loadEncoderInfo() {
   try {
     const info = await window.liturgiaStream.getEncoderInfo();
     infoElement.textContent = info.available
-      ? 'Available in FFmpeg: ' + info.supported.join(', ') + '. One encoder is shared by all destinations.'
+      ? 'Verified in FFmpeg: ' + info.supported.join(', ') + '. One encoder is shared by all destinations.'
       : info.error;
+    if(info.renderingAdapter)infoElement.textContent+=' Actual interface renderer: '+info.renderingAdapter+'.';
+    if(info.renderingPlatform&&info.renderingPlatform!=='win32')document.getElementById('rendering-gpu').closest('.inline-fields').hidden=true;
+    else if(info.renderingPreferenceSupported===false)infoElement.textContent+=' Windows GPU preference applies to packaged builds only.';
     const select = document.getElementById('encoder-gpu');
     const hardwareNames = new Map((info.gpuOptions || []).map(item => [item.id, item.label]));
     for (const option of select.options) {
-      if (option.value === 'auto' || option.value === 'libx264') continue;
+      if (option.value === 'auto') continue;
+      if(option.value==='browser_h264'){option.disabled=!MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.420028,mp4a.40.2');continue;}
       option.disabled = !hardwareNames.has(option.value);
-      if (hardwareNames.has(option.value)) {
+      if (hardwareNames.has(option.value) && option.value !== 'libx264') {
         const suffix = option.value === 'h264_amf' ? 'AMD AMF' : option.value === 'h264_nvenc' ? 'NVIDIA NVENC' : 'Intel QSV';
         option.textContent = hardwareNames.get(option.value) + ' (' + suffix + ')';
       }
@@ -1496,15 +1537,15 @@ async function loadEncoderInfo() {
 async function loadStreamConfig() {
   try {
     const config = await refreshDestinationList();
-    selectedDevices = config.devices || selectedDevices;
-    scenes = Array.isArray(config.scenes) ? config.scenes : [];
-    activeSceneId = config.activeSceneId || 'camera-program';
-    renderScenes();
-    const output = config.output || {};
+    selectedDevices = config.devices || selectedDevices;renderMediaDeviceLists();
+    const output=config.output||{};setCanvasFormat(output);
+    scenes=Array.isArray(config.scenes)?config.scenes.map(s=>isBuiltinScene(s)&&!s.custom?defaultEditableScene(s.id):s):[];
+    document.getElementById("restream-auto-restore").checked=config.restreamAutoRestore===true;
+    activeSceneId=config.activeSceneId||'camera-program';confirmedSceneId=activeSceneId;renderScenes();
     const preset = Object.entries(presetOutput).find(([, value]) =>
       value.width === output.width && value.height === output.height && value.fps === output.fps
     );
-    if (preset) document.getElementById('output-preset').value = preset[0];
+    document.getElementById("output-preset").value=preset?preset[0]:"custom";syncFormatFields(output);
     if (Number.isFinite(output.videoBitrateKbps)) document.getElementById('video-bitrate').value = output.videoBitrateKbps;
     if (Number.isFinite(output.audioBitrateKbps)) document.getElementById('audio-bitrate').value = output.audioBitrateKbps;
     document.getElementById('encoder-gpu').value = output.encoderPreference || 'auto';
@@ -1515,7 +1556,7 @@ async function loadStreamConfig() {
 }
 
 document.getElementById('save-quality').addEventListener('click', async () => {
-  const preset = presetOutput[document.getElementById('output-preset').value] || presetOutput['1080p30'];
+  const preset = presetOutput[document.getElementById('output-preset').value] || readCustomFormat();if(!preset){destinationStatus.textContent='Enter even dimensions between 160 and 3840, and FPS from 5 to 60.';return;}
   try {
     const previous = await window.liturgiaStream.getConfig();
     const output = await window.liturgiaStream.saveQuality({
@@ -1534,13 +1575,13 @@ document.getElementById('save-quality').addEventListener('click', async () => {
       } catch (gpuError) { renderingNote = ' Windows interface GPU preference could not be applied: ' + gpuError.message; }
     }
     if (outputActive) {
-      pendingSavedStreamConfig = { output };
+      pendingSavedStreamConfig = { output, destinations: previous.destinations };
       applyLiveSettingsButton.hidden = false;
       destinationStatus.textContent = 'Quality saved. Apply it to restart the shared encoder, or leave the current stream running.' + renderingNote;
     } else {
       pendingSavedStreamConfig = null;
       applyLiveSettingsButton.hidden = true;
-      destinationStatus.textContent = 'Shared quality saved.' + renderingNote;
+      setCanvasFormat(output);renderScenes();await persistScenes();destinationStatus.textContent = 'Shared quality saved.' + renderingNote;
     }
   } catch (error) { destinationStatus.textContent = error.message; }
 });
@@ -1611,7 +1652,7 @@ async function ensureMicrophoneReady() {
   await startMicrophoneMeter(selectedDevices.microphoneId);
 }
 
-function cleanupOutputCapture() {
+function cleanupOutputCapture() { cleanupMixer();
   outputComposedStream?.getTracks().forEach((track) => track.stop());
   outputComposedStream = null;
   if (outputCanvasStream) outputCanvasStream.getTracks().forEach((track) => track.stop());
@@ -1623,7 +1664,12 @@ function cleanupOutputCapture() {
   outputMediaRecorder = null;
 }
 
+let recorderGeneration=0,recorderStopPromise=null;
 async function stopOutputRecorder() {
+  if(recorderStopPromise)return recorderStopPromise;
+  recorderGeneration++;const job=stopOutputRecorderInner();recorderStopPromise=job;try{await job;}finally{if(recorderStopPromise===job)recorderStopPromise=null;}
+}
+async function stopOutputRecorderInner() {
   const recorder = outputMediaRecorder;
   // Invalidate this generation synchronously. Old WebM chunks must never be
   // sent to a replacement FFmpeg process, even during the recorder's stop event.
@@ -1634,6 +1680,7 @@ async function stopOutputRecorder() {
       try { recorder.stop(); } catch (_) { resolve(); }
     });
   }
+  if(recorderStartPromise)await Promise.allSettled([recorderStartPromise]);
   await Promise.allSettled([...outputPendingWrites]);
   cleanupOutputCapture();
 }
@@ -1642,60 +1689,63 @@ async function stopOutputRecorder() {
 // ready event may request it, but only one MediaRecorder should ever be made.
 let recorderStartPromise = null;
 async function startOutputRecorder() {
+  if(recorderStopPromise)await recorderStopPromise;
+  if(!outputActive||userStoppingOutput)return;
   if (outputMediaRecorder?.state === 'recording') return;
   if (recorderStartPromise) return recorderStartPromise;
-  const attempt = startOutputRecorderInner();
+  const generation=recorderGeneration;const attempt = startOutputRecorderInner(generation);
   recorderStartPromise = attempt;
-  try { await attempt; }
+  try { await attempt; } catch(error){if(generation!==recorderGeneration)return;cleanupOutputCapture();if(outputActive&&!userStoppingOutput)await window.liturgiaStream.stopOutput().catch(()=>{});throw error;}
   finally { if (recorderStartPromise === attempt) recorderStartPromise = null; }
 }
-async function startOutputRecorderInner() {
+async function startOutputRecorderInner(generation) {
   if (outputMediaRecorder && outputMediaRecorder.state === 'recording') return;
-  const scene = liveSceneSnapshot || currentScene();
+  const scene = liveSceneSnapshot || confirmedScene();
   if (!scene) throw new Error('Choose a scene before going live.');
-  if (sceneHasSource(scene, 'camera') && !cameraStream) await ensureCameraReady();
+  if(sceneHasSource(scene,'camera'))await syncSceneCameras(scene,true);
+  if(generation!==recorderGeneration||!outputActive||userStoppingOutput)return;
   // A Worship receiver can load its first frame after the output starts.
   // Keep encoding the scene canvas while it connects; paintScene will begin
   // compositing the source as soon as its first frame arrives.
-  if (selectedDevices.microphoneId) await ensureMicrophoneReady();
+
 
   if (!liveProgramCanvas) {
     liveProgramCanvas = document.createElement('canvas');
-    liveProgramCanvas.width = 1920;
-    liveProgramCanvas.height = 1080;
+    liveProgramCanvas.width = currentOutputConfig.width;
+    liveProgramCanvas.height = currentOutputConfig.height;
     liveProgramContext = liveProgramCanvas.getContext('2d');
   }
   if (!liveSceneSnapshot) {
     liveSceneSnapshot = cloneSceneForLive(currentScene());
     updateProgramReceivers();
   }
-  outputCanvasStream = liveProgramCanvas.captureStream(currentOutputConfig.fps);
+  liveProgramCanvas.width=currentOutputConfig.width;liveProgramCanvas.height=currentOutputConfig.height;
+  outputCanvasStream = liveProgramCanvas.captureStream(0);
   // Static scenes do not necessarily trigger canvas-capture frames on every
   // platform. Force an initial painted frame before MediaRecorder begins.
   paintScene(liveProgramContext, liveSceneSnapshot);
   try { outputCanvasStream.getVideoTracks()[0]?.requestFrame?.(); } catch (_) {}
   outputAudioContext = new AudioContext({ sampleRate: currentOutputConfig.audioSampleRate });
   await outputAudioContext.resume();
+  if(generation!==recorderGeneration||!outputActive||userStoppingOutput)return;
   const destination = outputAudioContext.createMediaStreamDestination();
-  if (audioStream) {
-    outputAudioContext.createMediaStreamSource(audioStream).connect(destination);
-  } else {
-    outputSilentSource = outputAudioContext.createConstantSource();
-    const silence = outputAudioContext.createGain();
-    silence.gain.value = 0;
-    outputSilentSource.connect(silence).connect(destination);
-    outputSilentSource.start();
-  }
+  await connectMixer(destination);
+  if(generation!==recorderGeneration||!outputActive||userStoppingOutput){destination.stream.getTracks().forEach(t=>t.stop());return;}
+  outputSilentSource=outputAudioContext.createConstantSource();
+  const silence=outputAudioContext.createGain();silence.gain.value=0;outputSilentSource.connect(silence).connect(destination);outputSilentSource.start();
   outputComposedStream = new MediaStream([
     ...outputCanvasStream.getVideoTracks(),
     ...destination.stream.getAudioTracks()
   ]);
-  const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
+  const direct=currentOutputConfig.encoderPreference==='browser_h264';
+  if(direct&&!supportsDirectCapture(currentOutputConfig))throw new Error('Experimental browser H.264/AAC requires supported MP4 capture at up to 1080p30. Choose another encoder.');
+  const mimeType = direct?'video/mp4;codecs=avc1.420028,mp4a.40.2':MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
     ? 'video/webm;codecs=vp8,opus'
     : 'video/webm';
   const recorder = new MediaRecorder(outputComposedStream, {
     mimeType,
-    videoBitsPerSecond: Math.max(2500000, currentOutputConfig.videoBitrateKbps * 1000),
+    videoBitsPerSecond: direct?currentOutputConfig.videoBitrateKbps*1000:Math.max(2500000, currentOutputConfig.videoBitrateKbps * 1000),
+    ...(direct?{videoKeyFrameIntervalDuration:1000}:{}),
     audioBitsPerSecond: currentOutputConfig.audioBitrateKbps * 1000
   });
   outputMediaRecorder = recorder;
@@ -1716,9 +1766,9 @@ async function startOutputRecorderInner() {
     }
     // Periodic refresh guarantees nonempty MediaRecorder output for static
     // Worship slides even when requestAnimationFrame is throttled.
-    paintScene(liveProgramContext, liveSceneSnapshot || currentScene());
+    const paintStart=performance.now();paintScene(liveProgramContext, liveSceneSnapshot || confirmedScene());if(restreamComment)drawRestreamComment(liveProgramContext);perfCounters.frames++;perfCounters.paintMs+=performance.now()-paintStart;
     try { outputCanvasStream.getVideoTracks()[0]?.requestFrame?.(); } catch (_) {}
-  }, 1000 / Math.max(5, Math.min(30, currentOutputConfig.fps || 30)));
+  }, 1000 / Math.max(5, Math.min(60, currentOutputConfig.fps || 30)));
   recorder.addEventListener('stop', () => window.clearInterval(framePump), {once:true});
   const firstFrameKick = window.setTimeout(() => {
     if (outputMediaRecorder !== recorder || !outputActive || acceptedEncoderChunks) return;
@@ -1728,19 +1778,20 @@ async function startOutputRecorderInner() {
   recorder.addEventListener('stop', () => window.clearTimeout(firstFrameKick), {once:true});
   const inputWatchdog = window.setTimeout(() => {
     if (outputMediaRecorder === recorder && outputActive && acceptedEncoderChunks === 0) {
-      streamStatusDetail.textContent = 'Encoder is still waiting for video/audio input; no media chunks have been accepted. Check the active scene, capture tracks, and recording pipeline. This is not necessarily a Facebook stream-key error.';
+      streamStatusDetail.textContent = 'Encoder is still waiting for video/audio input; no media chunks have been accepted. Check the active scene, capture tracks, and recording pipeline.';
     }
   }, 12000);
   recorder.addEventListener('stop', () => window.clearTimeout(inputWatchdog), {once:true});
   recorder.ondataavailable = (event) => {
     if (!event.data || !event.data.size || !outputActive || outputMediaRecorder !== recorder) {pipelineLog('recorder-empty-or-stopped',{bytes:event.data?.size||0,state:recorder.state});return;}
-    rawChunks++;rawBytes+=event.data.size;
+    rawChunks++;rawBytes+=event.data.size;perfCounters.bytes+=event.data.size;
     if(Date.now()-lastMediaLog>3000){lastMediaLog=Date.now();pipelineLog('recorder-chunks',{chunks:rawChunks,bytes:rawBytes,lastBytes:event.data.size,acceptedEncoderChunks,recorderState:recorder.state});}
     // Blob.arrayBuffer() and IPC are asynchronous: serialize them so FFmpeg
     // always sees the EBML header before any following WebM media chunks.
+    const blob=event.data;
     const write = outputChunkWriteQueue.then(async () => {
       if (!outputActive || outputMediaRecorder !== recorder) return;
-      const data = await event.data.arrayBuffer();
+      const data = await blob.arrayBuffer();
       if (!outputActive || outputMediaRecorder !== recorder) return;
       const accepted=await window.liturgiaStream.sendOutputChunk(data);
       if (accepted) acceptedEncoderChunks++;
@@ -1810,10 +1861,10 @@ function renderAggregateStreamStatus() {
 function renderLiveDestinations() {
   const list = document.getElementById('live-target-statuses');
   if (!list) return;
-  list.replaceChildren();
+  const desired=[];
   for (const d of destinations) {
     const line = document.createElement('div');
-    line.className = 'live-target-row';
+    line.className = 'live-target-row';line.dataset.id=d.id;
     const action = document.createElement('button');
     action.type = 'button';
     action.className = 'live-target-connect';
@@ -1822,7 +1873,7 @@ function renderLiveDestinations() {
     action.title = current === 'offline' ? 'Connect this destination' : 'Disconnect this destination';
     const name = document.createElement('span');
     name.className = 'live-target-name';
-    name.textContent = d.name;
+    name.textContent = d.id === 'restream-account' ? 'Restream shared feed' : d.name;
     const state = document.createElement('span');
     state.className = 'destination-state destination-state-' + destinationDisplayState(d);
     state.textContent = destinationDisplayText(d);
@@ -1834,10 +1885,12 @@ function renderLiveDestinations() {
       failure.textContent = compactDestinationError(destinationErrors.get(d.id));
       action.append(failure);
     }
-    action.addEventListener('click', () => { if (isFacebookDestination(d)) void openManualFacebookProducer(d); else void toggleDestination(d.id); });
+    action.addEventListener('click', () => { void toggleDestination(d.id); });
     line.append(action);
-    list.append(line);
+    desired.push(d.id==="restream-account"?groupRestream(line,true):line);
   }
+
+  window.streamMotion.syncList(list,desired);
   const anyActive = destinations.some(d => destinationState(d.id) !== 'offline');
   // One active destination means this is a Stop button, never a Connect
   // button. The click handler independently refreshes backend state.
@@ -1845,71 +1898,6 @@ function renderLiveDestinations() {
 }
 // The saved GPU choice remains unchanged. Compatibility is selected for this
 // streaming session only, and only after the operator approves the warning.
-async function chooseFacebookStreamDestinations(config, ids, running = null) {
-  const chosen = ids.map(id => destinations.find(d => d.id === id)).filter(Boolean);
-  const hasFacebook = chosen.some(isFacebookDestination) ||
-    (running?.sources || []).some(source =>
-      destinations.some(d => d.id === source.id && isFacebookDestination(d)));
-  if (!hasFacebook) return ids;
-  const hasOtherDestination = chosen.some(d => !isFacebookDestination(d)) ||
-    (running?.sources || []).some(source =>
-      destinations.some(d => d.id === source.id && !isFacebookDestination(d)));
-  if (!hasOtherDestination) return ids; // Facebook alone uses the tested direct x264 pipeline.
-
-  const selected = config.output?.encoderPreference || 'auto';
-  const activeSharedEncoder = running?.sources?.length
-    ? (running.mode === 'direct' ? 'libx264' : running.encoder)
-    : null;
-  const runtime = await window.liturgiaStream.getEncoderInfo();
-  const chosenEncoder = activeSharedEncoder || (selected === 'auto' ? runtime?.encoder?.id : selected);
-  const available = activeSharedEncoder === 'libx264' || runtime?.supported?.some(e => e.id === 'libx264');
-  if (!available) {
-    const answer = await chooseAction(
-      'Facebook streaming requires software H.264 (x264), but this FFmpeg installation does not provide it. You can stream to the other destinations without Facebook, or cancel and update FFmpeg.',
-      'Switch to software x264', true, false);
-    return answer === 'exclude-facebook'
-      ? ids.filter(id => !isFacebookDestination(destinations.find(d => d.id === id)))
-      : null;
-  }
-  if (chosenEncoder === 'libx264') return ids;
-  const encoderWarning = chosenEncoder === 'h264_amf'
-    ? 'Facebook playback failed with AMD AMF in our tests.'
-    : 'The configured hardware encoder (' + (chosenEncoder || 'automatic GPU encoding') + ') has not been verified for Facebook.';
-  const answer = await chooseAction(
-    encoderWarning + ' To include Facebook with other destinations, use the tested software H.264 (x264) encoder. This may use more CPU and briefly reconnect an existing stream. Switch the encoder for this session, or exclude Facebook? Your saved GPU setting will not change.',
-    'Switch to software x264', true
-  );
-  if (answer === 'cancel') return null;
-  if (answer === 'exclude-facebook') return ids.filter(id =>
-    !isFacebookDestination(destinations.find(d => d.id === id)));
-  return ids;
-}
-
-let backgroundProducerOfferPending = false;
-async function offerBackgroundFacebookProducer(ids) {
-  const facebookIds = ids.filter(id => isFacebookDestination(destinations.find(d => d.id === id)));
-  if (backgroundProducerOfferPending || !facebookIds.length) return;
-  backgroundProducerOfferPending = true;
-  try {
-    for (const id of facebookIds) {
-      const active = async () => (await window.liturgiaStream.getOutputStatus())
-        .sources?.some(source => source.id === id && source.state !== 'stopped');
-      if (!await active()) continue;
-      if ((await window.liturgiaStream.getFacebookProducerSession(id)).exists) continue;
-      const approved = await confirmAction(
-        'Facebook is selected, but its Live Producer is not open. Open Producer in the background and attempt to connect? Liturgia will select Streaming software. You may still need to provide the stream key or press Facebook Go Live. This will not publish publicly.',
-        'Connect Facebook in background'
-      );
-      if (!approved || !await active()) continue;
-      if ((await window.liturgiaStream.getFacebookProducerSession(id)).exists) continue;
-      await window.liturgiaStream.openFacebookProducer('headless', id);
-      streamStatusDetail.textContent = 'Facebook Producer opened in the background. Liturgia is attempting setup. Open Producer if further action is needed.';
-    }
-  } catch (error) {
-    streamStatusDetail.textContent = 'Facebook Producer background setup failed: ' + error.message;
-  } finally { backgroundProducerOfferPending = false; }
-}
-
 async function toggleDestination(id) {
   const item = destinations.find(d => d.id === id);
   if (!item) return;
@@ -1922,17 +1910,17 @@ async function toggleDestination(id) {
     return;
   }
   try {
+    if(id==='restream-account' && restreamPreflight([id]) && !(await confirmAction('Start Restream?'+restreamPreflight([id]),'Connect')))return;
     const config = await checkLiveReadiness();
-    currentOutputConfig = { ...currentOutputConfig, ...(config.output || {}) };
-    if (!outputActive) applySceneChangesLive();
-    outputActive = true;
+    if(!outputActive)currentOutputConfig = { ...currentOutputConfig, ...(config.output || {}) };
+    if (!outputActive) applySceneChangesLive(confirmedScene());
+    outputActive = true; updateProgramReceivers();applyScene();refreshSceneIndicators();
     destinationStates.set(id, 'connecting');
     renderDestinationCards();
     await window.liturgiaStream.startOutput([id]);
     // Never depend solely on an Electron child-process 'spawn' event for
     // recorder startup: it can arrive before the renderer is ready or be lost.
     if (outputActive && !userStoppingOutput) await startOutputRecorder();
-    await offerBackgroundFacebookProducer([id]);
   } catch (error) {
     destinationStates.set(id, 'offline');
     if (![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
@@ -1940,24 +1928,8 @@ async function toggleDestination(id) {
     renderDestinationCards();
   }
 }
-window.liturgiaStream.onFacebookIngestionState(({sourceId, state}) => {
-  if (!['unknown','awaiting','receiving','broadcasting','broadcasting-preview-error','preview-error'].includes(state)) return;
-  facebookIngestionStates.set(sourceId,state);
-  if (['receiving','broadcasting','broadcasting-preview-error'].includes(state))
-    facebookRecoveryMessages.delete(sourceId);
-  renderDestinationCards();
-  renderAggregateStreamStatus();
-});
-window.liturgiaStream.onFacebookRecovery(({sourceId,state,message}) => {
-  if (!sourceId || !['reconnecting','waiting','error'].includes(state)) return;
-  facebookRecoveryMessages.set(sourceId,{state,message});
-  renderDestinationCards();
-  renderLiveDestinations();
-  renderAggregateStreamStatus();
-  if (message) streamStatusDetail.textContent = message;
-});
 document.getElementById('apply-scene-live').addEventListener('click', () => {
-  if (!outputActive || !sceneChangesPending) return;
+  if (!outputActive || !sceneChangesPending || liveSceneSnapshot?.id!==activeSceneId) return;
   applySceneChangesLive();
   streamStatusDetail.textContent = 'Live program switched to ' + (currentScene()?.name || 'the selected scene') + '.';
 });
@@ -1967,9 +1939,6 @@ async function handleOutputStatus(status) {
     if (status.state === 'reconnecting') destinationErrors.set(status.sourceId, String(status.error || 'Connection interrupted.').replace(/rtmps?:\/\/\S+/gi, '[stream destination]').slice(0, 180));
     if (status.state === 'stopped' || status.state === 'live') destinationErrors.delete(status.sourceId);
     destinationStates.set(status.sourceId, status.state === 'stopped' ? 'offline' : status.state);
-    if (status.state === 'stopped' || status.state === 'connecting' || status.state === 'reconnecting')
-      facebookIngestionStates.delete(status.sourceId);
-    if (status.state === 'stopped') facebookRecoveryMessages.delete(status.sourceId);
     renderDestinationCards();
     if (status.state === 'live') {
       streamStatusLabel.textContent = 'Sending video';
@@ -2041,8 +2010,6 @@ async function handleOutputStatus(status) {
     streamStatusLabel.textContent = 'Not streaming';
     streamStatusDetail.textContent = 'Your settings are saved for next time.';
     destinationStates.clear();
-    facebookIngestionStates.clear();
-    facebookRecoveryMessages.clear();
     renderDestinationCards();
     goLiveButton.disabled = false;
   } else if (status.state === 'connecting') {
@@ -2055,6 +2022,7 @@ async function handleOutputStatus(status) {
   }
   if (applyingStreamSettings) goLiveButton.disabled = true;
   if (status.state !== 'stopped') renderAggregateStreamStatus();
+  refreshSceneIndicators();
   // Keep Run Update disabled if a stream starts after the download completed.
   if (typeof currentUpdateState !== 'undefined') renderUpdateStatus(currentUpdateState);
 }
@@ -2067,6 +2035,7 @@ async function stopLiveStream() {
   await window.liturgiaStream.stopOutput();
 }
 
+function supportsDirectCapture(o){return o.width<=1920&&o.height<=1920&&o.width*o.height<=2073600&&o.fps<=30&&o.audioSampleRate===48000&&MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.420028,mp4a.40.2');}
 async function checkLiveReadiness() {
   const config = await window.liturgiaStream.getConfig();
   if (!config.destinations?.length) throw new Error('Add at least one stream destination first.');
@@ -2074,9 +2043,10 @@ async function checkLiveReadiness() {
   // Adding an output while already live must not depend on a scene that is
   // only staged in Preview: the existing on-air snapshot remains authoritative.
   if (outputActive && liveSceneSnapshot) return config;
-  const scene = currentScene();
+  if(config.output?.encoderPreference==="browser_h264"&&!supportsDirectCapture(config.output))throw new Error("Browser H.264/AAC requires MP4 support and up to 1080p30.");
+  const scene = confirmedScene();
   if (!scene || (scene.custom ? !scene.layers.some((layer) => layer.visible) : !scene.cameraVisible && !scene.programVisible)) throw new Error('Choose a scene with a visible source.');
-  if (sceneHasSource(scene, 'camera') && !selectedDevices.cameraId) {
+  if (sceneHasSource(scene,'camera') && !cameraIds().length && !scene.layers?.some(l=>l.type==='camera'&&l.deviceId)) {
     throw new Error('This scene needs a camera. Select one on Video Devices, or choose Liturgia Fullscreen on Scenes.');
   }
   // Do not refuse to start just because the first Worship frame hasn't
@@ -2086,23 +2056,21 @@ async function checkLiveReadiness() {
 }
 
 async function startLiveStream(config) {
-  const ids = await chooseFacebookStreamDestinations(config,
-    (config.destinations || []).map(d => d.id));
-  if (ids === null) throw new Error('Stream setup cancelled.');
-  if (!ids.length) throw new Error('No destinations remain after excluding Facebook.');
-  const scene = currentScene();
-  if (sceneHasSource(scene, 'camera')) await ensureCameraReady();
-  if (selectedDevices.microphoneId) await ensureMicrophoneReady();
+  if(config.output?.encoderPreference==="browser_h264"&&!supportsDirectCapture(config.output))throw new Error("Browser H.264/AAC requires MP4 support and up to 1080p30.");
+  const ids = (config.destinations || []).map(d => d.id);
+  if (!ids.length) throw new Error('Add a streaming destination first.');
+  const scene = confirmedScene();
+  if(sceneHasSource(scene,'camera'))await syncSceneCameras(scene,true);
+
   currentOutputConfig = { ...currentOutputConfig, ...(config.output || {}) };
-  if (!outputActive) applySceneChangesLive();
-  outputActive = true;
+  if (!outputActive) applySceneChangesLive(confirmedScene());
+  outputActive = true; updateProgramReceivers();applyScene();refreshSceneIndicators();
   goLiveButton.textContent = 'Starting…';
   goLiveButton.disabled = true;
   streamStatusDetail.textContent = 'Connecting to your streaming destination…';
   try {
     await window.liturgiaStream.startOutput(ids);
     if (outputActive && !userStoppingOutput) await startOutputRecorder();
-    await offerBackgroundFacebookProducer(ids);
   } catch (error) {
     outputActive = false;
     renderLiveDestinations();
@@ -2114,7 +2082,7 @@ async function startLiveStream(config) {
 applyLiveSettingsButton.addEventListener('click', async () => {
   if (!outputActive || !pendingSavedStreamConfig || applyingStreamSettings) return;
   const approved = await confirmAction(
-    'Applying new encoder settings requires a brief stream disconnect. Facebook may interrupt an active broadcast. Reconnect now?',
+    'Applying new encoder settings requires a brief stream disconnect. Reconnect now?',
     'Reconnect now'
   );
   if (!approved || !outputActive || !pendingSavedStreamConfig || applyingStreamSettings) return;
@@ -2122,10 +2090,10 @@ applyLiveSettingsButton.addEventListener('click', async () => {
   applyingStreamSettings = true;
   applyLiveSettingsButton.disabled = true;
   goLiveButton.disabled = true;
-  destinationStatus.textContent = 'Restarting encoder with saved settings. Facebook may briefly lose the feed.';
+  destinationStatus.textContent = 'Restarting encoder with saved settings.';
   try {
     await stopLiveStream();
-    await startLiveStream(config);
+    setCanvasFormat(config.output);renderScenes();await persistScenes();await startLiveStream(config);
     pendingSavedStreamConfig = null;
     applyLiveSettingsButton.hidden = true;
     destinationStatus.textContent = `Reconnecting at ${config.output.videoBitrateKbps} kbps video. Check Live for the incoming bitrate.`;
@@ -2152,7 +2120,7 @@ goLiveButton.addEventListener('click', async () => {
   for (const d of destinations) {
     const source = (actual.sources || []).find(item => item.id === d.id);
     destinationStates.set(d.id, source?.state || 'offline');
-    if (source?.state === 'live' && (!isFacebookDestination(d) || facebookIngestionStates.get(d.id) === 'confirmed')) destinationErrors.delete(d.id);
+    if (source?.state === 'live') destinationErrors.delete(d.id);
   }
   outputActive = activeIds.size > 0;
   renderDestinationCards();
@@ -2170,24 +2138,17 @@ goLiveButton.addEventListener('click', async () => {
   try { config = await checkLiveReadiness(); }
   catch (error) { streamStatusDetail.textContent = error.message; return; }
   const proposed = remaining.map(d => d.id);
-  const ids = await chooseFacebookStreamDestinations(config, proposed, actual);
-  if (ids === null) return;
-  if (!ids.length) {
-    streamStatusDetail.textContent = 'Facebook excluded. No additional destinations were selected.';
-    return;
-  }
-  const producerReminder = ids.some(id => isFacebookDestination(destinations.find(d => d.id === id)))
-    ? ' Facebook will need you to press Go Live after its preview is ready.' : '';
-  if (!(await confirmAction('Connect ' + ids.length + ' destination(s)?' + producerReminder, 'Connect selected'))) return;
+  const ids = proposed;
+  if (!ids.length) return;
+  if (!(await confirmAction('Connect ' + ids.length + ' outgoing feed(s)?' + restreamPreflight(ids), 'Connect selected'))) return;
   goLiveButton.disabled = true;
   try {
-    currentOutputConfig = { ...currentOutputConfig, ...(config.output || {}) };
-    if (!outputActive) { applySceneChangesLive(); outputActive = true; }
+    if(!outputActive)currentOutputConfig = { ...currentOutputConfig, ...(config.output || {}) };
+    if (!outputActive) { applySceneChangesLive(confirmedScene()); outputActive = true; updateProgramReceivers();applyScene();refreshSceneIndicators(); }
     for (const id of ids) destinationStates.set(id, 'connecting');
     renderDestinationCards();
     await window.liturgiaStream.startOutput(ids);
     if (outputActive && !userStoppingOutput) await startOutputRecorder();
-    await offerBackgroundFacebookProducer(ids);
     renderLiveDestinations();
   } catch (error) {
     streamStatusDetail.textContent = error.message;
@@ -2196,6 +2157,19 @@ goLiveButton.addEventListener('click', async () => {
     renderDestinationCards();
   } finally { goLiveButton.disabled = false; }
 });
+function renderLocalMetrics(status){
+  const el=document.getElementById('local-stream-metrics');if(!el)return;
+  el.hidden=!outputActive;if(el.hidden){el.textContent='';return;}
+  const format=m=>m&&Date.now()-m.updatedAt<5000?[
+    Number.isFinite(m.fps)?m.fps.toFixed(1)+' fps':null,
+    Number.isFinite(m.bitrate)?Math.round(m.bitrate)+' kbps':null,
+    Number.isFinite(m.drop_frames)?m.drop_frames+' discarded':null
+  ].filter(Boolean).join(' | '):'Waiting for statistics';
+  el.textContent=['Encoder: '+format(status.encoderMetrics),...(status.sources||[]).map(s=>s.name+' publisher: '+format(s.metrics))].join('\n');
+  el.style.whiteSpace='pre-line';
+}
+window.liturgiaStream.onOutputMetrics?.(renderLocalMetrics);
+window.setInterval(()=>{if(outputActive)window.liturgiaStream.getOutputStatus().then(renderLocalMetrics).catch(()=>{});else renderLocalMetrics({});},2000);
 window.liturgiaStream.onOutputStatus((status) => {
   const safeStatus=JSON.parse(JSON.stringify(status).replace(/rtmps?:\/\/[^"\s]+/gi,'[stream destination]').replace(/FB-[\w?&=%.-]+/gi,'[stream key]'));
   console.log('[Stream state]',new Date().toISOString(),safeStatus);
@@ -2238,7 +2212,7 @@ const updateUi = {
 let currentUpdateState = { phase: 'idle', supported: false };
 let autoOpenedUpdateVersion = '';
 function setUpdatePopoverOpen(open) {
-  updateUi.panel.hidden = !open;
+  if(!open && updateUi.panel.contains(document.activeElement))updateUi.toggle.focus(); window.streamMotion.show(updateUi.panel,open);
   updateUi.toggle.setAttribute('aria-expanded', String(open));
 }
 function renderUpdateStatus(status) {
@@ -2281,13 +2255,13 @@ function renderUpdateStatus(status) {
   updateUi.run.setAttribute('aria-describedby', outputsRunning ? 'update-safety' : 'update-message');
   updateUi.safety.hidden = !ready || !outputsRunning;
 }
-updateUi.toggle.addEventListener('click', () => setUpdatePopoverOpen(updateUi.panel.hidden));
+updateUi.toggle.addEventListener('click', () => setUpdatePopoverOpen(updateUi.toggle.getAttribute('aria-expanded')!=='true'));
 updateUi.close.addEventListener('click', () => setUpdatePopoverOpen(false));
 document.addEventListener('pointerdown', (event) => {
-  if (!updateUi.panel.hidden && !updateUi.anchor.contains(event.target)) setUpdatePopoverOpen(false);
+  if (updateUi.toggle.getAttribute('aria-expanded')==='true' && !updateUi.anchor.contains(event.target)) setUpdatePopoverOpen(false);
 });
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && !updateUi.panel.hidden) setUpdatePopoverOpen(false);
+  if (event.key === 'Escape' && updateUi.toggle.getAttribute('aria-expanded')==='true') setUpdatePopoverOpen(false);
 });
 updateUi.check.addEventListener('click', async () => {
   try { renderUpdateStatus(await window.liturgiaStream.checkForUpdates()); }
@@ -2320,3 +2294,609 @@ window.liturgiaStream.onUpdateStatus(renderUpdateStatus);
 window.liturgiaStream.getUpdateStatus().then(renderUpdateStatus).catch((error) => {
   updateUi.message.textContent = `Could not load update status: ${error.message}`;
 });
+function hasRestreamAccount(){return destinations.some(d=>d.id==='restream-account');}
+function restreamChannelLabel(c){return c.platform && c.platform.toLowerCase()!==c.displayName.toLowerCase()?c.platform+' - '+c.displayName:c.displayName;}
+function restreamChannelState(c) {
+  if(c.expired)return ['unconfirmed','Authorization expired'];
+  const selectionUnknown=c.active==null;
+  const feed=destinationState('restream-account');
+  if(feed==='offline')return c.active===false?['offline','Disabled']:selectionUnknown?['unconfirmed','Selection unknown']:['offline','Enabled - ready to start'];
+  if(feed!=='live')return ['connecting','Connecting shared feed'];
+  if(restreamHealth.error||!restreamHealth.stream)return ['unconfirmed','Delivery status unavailable'];
+  if(c.online===true && c.status!=='DISCONNECTED')return ['live',c.active===false?'Live on platform (disabled in settings)':'Live on platform'];
+  if(c.status==='CONNECTED'&&c.bitrate>0){
+    const rate=Math.round(c.bitrate/1000)+' kbps';
+    return c.online===true?['live','Live - '+rate]:['connecting','Sending - '+rate+(c.online===false?' (not confirmed live)':'')];
+  }
+  if(c.status==='DISCONNECTED'&&c.active!==false)return ['reconnecting','Destination disconnected'];
+  if(c.active===false)return ['offline','Disabled'];
+  if(restreamFeedSince&&Date.now()-restreamFeedSince>30000)return ['unconfirmed','No outgoing video confirmed'];
+  return ['connecting','Waiting for destination'];
+}
+function restreamDeliverySummary(channels){
+  const selected=channels.filter(c=>c.active===true);
+  const unknown=channels.filter(c=>c.active==null);
+  const delivered=selected.filter(c=>restreamChannelState(c)[0]==='live');
+  const failed=selected.filter(c=>['unconfirmed','reconnecting'].includes(restreamChannelState(c)[0]));
+  const unselectedLive=channels.filter(c=>c.active!==true&&restreamChannelState(c)[0]==='live');
+  let label=selected.length?delivered.length+'/'+selected.length+' destinations confirmed live.':'No enabled destinations confirmed.';
+  if(unknown.length)label+=' '+unknown.length+' selection status unknown.';
+  if(unselectedLive.length)label+=' '+unselectedLive.length+' additional platform(s) reporting live.';
+  return {selected,delivered,failed,unknown,unselectedLive,label};
+}
+async function refreshRestreamHealth(){
+  if(!hasRestreamAccount()||restreamRefreshPending||restreamChannelBusy.size)return;
+  restreamRefreshPending=true;
+  try{
+    const result=await window.liturgiaStream.restreamHealth();
+    if(hasRestreamAccount())restreamHealth=result;
+  }catch{restreamHealth={...restreamHealth,error:'Restream health check unavailable.',stream:false,chat:false};}
+  finally{restreamRefreshPending=false;renderDestinationCards();}
+}
+var restreamExpanded,restreamGroupCache;
+function groupRestream(parent,live){
+  restreamExpanded ||= {live:true,setup:true};
+  const key=live?'live':'setup';restreamGroupCache ||= {};const cached=restreamGroupCache[key];
+  if(cached){parent.classList.add('restream-feed-header');if(cached.headerSignature!==parent.outerHTML){cached.headerSignature=parent.outerHTML;cached.group.firstElementChild.replaceWith(parent);}cached.summary.textContent='Connections ('+restreamHealth.channels.length+')';const signature=JSON.stringify(restreamHealth.channels.map(c=>[c.id,c.displayName,c.platform,c.active,c.expired,restreamChannelState(c),c.viewers,restreamChannelBusy.has(c.id),!!restreamHealth.error,restreamHealth.recovery?.[c.id]]));if(signature!==cached.signature){const rows=restreamHealth.channels.map(c=>makeRestreamChannel(c,live));if(!rows.length){const empty=document.createElement("small");empty.dataset.id="empty";empty.textContent="No connected channels found";rows.push(empty);}window.streamMotion.syncList(cached.children,rows);cached.signature=signature;}return cached.group;}
+  const group=document.createElement('div');
+  group.dataset.id="restream-account";group.className=(live?'live-target-row restream-feed-live':'destination-tile restream-feed-setup')+' restream-feed-group';parent.classList.add('restream-feed-header');
+  const details=document.createElement('details');details.className='restream-connections';details.open=restreamExpanded[key];
+  const summary=document.createElement('summary');
+  summary.textContent='Connections ('+restreamHealth.channels.length+')';
+  summary.addEventListener('click',()=>{restreamExpanded[key]=!details.open;});details.addEventListener('motion-intent',e=>{restreamExpanded[key]=e.detail;});
+  const children=document.createElement('div');children.className='restream-connection-list';
+  const initial=restreamHealth.channels.map(c=>makeRestreamChannel(c,live));
+  if(!restreamHealth.channels.length){const empty=document.createElement("small");empty.dataset.id="empty";empty.textContent="No connected channels found";initial.push(empty);}
+  window.streamMotion.syncList(children,initial);details.append(summary,children);group.append(parent,details);restreamGroupCache[key]={group,summary,children,signature:null,headerSignature:parent.outerHTML};return group;
+}
+function makeRestreamChannel(c,live) {
+  const row=document.createElement("div");row.dataset.id=String(c.id);row.className=live?'live-target-row restream-channel-row':'destination-tile restream-setup-channel';
+  const action=document.createElement('div');action.className=live?'live-target-connect':'destination-connect';
+  const [state,label]=restreamChannelState(c),name=document.createElement(live?'span':'strong');
+  name.className=live?'live-target-name':'';name.textContent=restreamChannelLabel(c);
+  const status=document.createElement('span');status.className='destination-state destination-state-'+state;status.textContent=label+(c.viewers!=null&&c.online===true?' | '+c.viewers+' watching':'');
+  const via=document.createElement('small');via.textContent='Via Restream';
+  action.append(name,via,status);
+  const toggle=document.createElement('button');toggle.type='button';toggle.className='restream-switch';toggle.setAttribute('role','switch');toggle.setAttribute('aria-checked',String(c.active===true));toggle.disabled=restreamChannelBusy.has(c.id)||c.active===null||!!restreamHealth.error||(!c.active&&c.expired);
+  toggle.title=c.active===null?'Selection unavailable':c.active?'Disable this Restream channel':'Enable this Restream channel';
+  toggle.setAttribute('aria-label',toggle.title+' '+name.textContent);
+  toggle.onclick=()=>void toggleRestreamChannel(c);
+  const controls=document.createElement('div');controls.className='restream-channel-controls';row.append(action,controls);
+  if(!live && /^facebook$/i.test(c.platform||'')){
+    row.classList.add('restream-setup-channel');
+    const privacy=document.createElement('button');
+    privacy.type='button';privacy.className='button secondary restream-privacy';
+    privacy.textContent='Privacy settings';
+    privacy.title='Open Facebook business integrations. Select Restream.io, then View and edit. Changes apply to future streams.';
+    privacy.onclick=()=>window.liturgiaStream.openRestreamDashboard('facebook-privacy').catch(e=>destinationStatus.textContent=e.message);
+    controls.append(privacy);
+  }
+  {
+    const fix=document.createElement('button');fix.type='button';fix.className='button secondary restream-repair';fix.textContent=c.expired?'Reconnect':'Manage';
+    fix.onclick=()=>window.liturgiaStream.openRestreamDashboard('channels',c.id).catch(e=>destinationStatus.textContent=e.message);controls.append(fix);
+  }
+  if(live&&destinationState('restream-account')==='live'&&c.active===true&&!c.expired&&c.online!==true&&restreamHealth.stream&&!restreamHealth.error){
+    const retry=document.createElement('button'),recovery=restreamHealth.recovery?.[c.id];
+    retry.type='button';retry.className='button secondary';retry.textContent=recovery?.status==='requested'?'Retry again':'Retry destination';retry.disabled=restreamChannelBusy.has(c.id)||!!recovery?.busy;
+    retry.onclick=async()=>{restreamChannelBusy.add(c.id);renderDestinationCards();try{restreamHealth=await window.liturgiaStream.retryRestreamChannel(c.id);}catch(error){streamStatusDetail.textContent=error.message;}finally{restreamChannelBusy.delete(c.id);renderDestinationCards();void refreshRestreamHealth();}};
+    controls.append(retry);
+    if(recovery?.status==='requested'||recovery?.status==='failed'){const note=document.createElement('small');note.textContent=recovery.status==='requested'?'Resume requested; awaiting delivery.':'Retry failed; review destination.';action.append(note);}
+  }
+  controls.append(toggle);return row;
+}
+async function toggleRestreamChannel(c) {
+  if(restreamChannelBusy.has(c.id))return;
+  restreamChannelBusy.add(c.id);renderDestinationCards();
+  try{restreamHealth=await window.liturgiaStream.setRestreamChannel(c.id,!c.active);}
+  catch(e){const message=e.message.replace(/^Error invoking remote method.*?: Error: /,'');destinationStatus.textContent=message;streamStatusDetail.textContent=message;}
+  finally{restreamChannelBusy.delete(c.id);renderDestinationCards();void refreshRestreamHealth();}
+}
+document.getElementById('restream-auto-restore').addEventListener('change',async e=>{
+ const box=e.target;box.disabled=true;
+ try{await window.liturgiaStream.saveRestreamAutoRestore(box.checked);}
+ catch(error){box.checked=!box.checked;destinationStatus.textContent=error.message;}
+ finally{box.disabled=false;void refreshRestreamHealth();}
+});
+function renderRestreamWarnings(){
+  document.getElementById('restream-recovery-settings').hidden=!hasRestreamAccount();
+  const linked=hasRestreamAccount(), feed=linked&&destinationState('restream-account')==='live';
+  restreamFeedSince=feed?(restreamFeedSince||Date.now()):0;
+  const {failed,label,unknown,unselectedLive}=restreamDeliverySummary(restreamHealth.channels);
+  const expired=restreamHealth.channels.filter(c=>c.expired&&c.active!==false);
+  const messages=[];
+  if(linked&&restreamHealth.error)messages.push(restreamHealth.error);
+  if(linked&&restreamHealth.needsChatScope)messages.push('Restream account connected. Authorization-expiry alerts require chat access; check the app permissions in Restream.');
+  if(linked&&!restreamHealth.error&&!restreamHealth.needsChatScope&&restreamHealth.chat===false)messages.push('Restream authorization monitoring is temporarily unavailable.');
+  if(expired.length)messages.push('Authorization expired: '+expired.map(restreamChannelLabel).join(', ')+'. Reconnect on Restream.');
+  if(feed)messages.push('Restream: '+label+(failed.length?' Check '+failed.map(restreamChannelLabel).join(', ')+'.':''));
+  for(const id of ['restream-setup-health','restream-live-health']){
+    const el=document.getElementById(id);if(!el)continue;
+    el.textContent=linked?messages.join(' '):'';el.hidden=!el.textContent;
+    el.classList.toggle('restream-health-warning',!!(failed.length||expired.length||unknown.length||unselectedLive.length||restreamHealth.error||restreamHealth.needsChatScope));
+  }
+}
+window.setInterval(()=>void refreshRestreamHealth(),10000);
+window.addEventListener('focus',()=>void refreshRestreamHealth());
+
+function restreamPreflight(ids){
+  if(!ids.includes('restream-account'))return '';
+  const active=restreamHealth.channels.filter(c=>c.active===true);
+  const expired=active.filter(c=>c.expired);
+  if(restreamHealth.error||!active.length)return '\n\nRestream: no enabled destinations could be confirmed. Review your channel settings.';
+  return expired.length?'\n\nRestream authorization expired: '+expired.map(restreamChannelLabel).join(', ')+'. These destinations may not receive video.':'';
+}
+let restreamViewerSamples=[],restreamViewerSession=null,restreamComment=null;
+const rsEl=id=>document.getElementById(id);
+function restreamInsightUpdate(){
+  const panel=rsEl('restream-insights');if(!panel)return;
+  panel.hidden=!hasRestreamAccount();if(panel.hidden){restreamComment=null;return;}
+  const h=restreamHealth, c=h.channels.filter(x=>x.active===true);
+  const known=c.filter(x=>x.viewers!=null&&x.online===true);
+  const total=known.length?known.reduce((n,x)=>n+x.viewers,0):null;
+  const s=h.incoming;
+  if(s&&s.suid!==restreamViewerSession){restreamViewerSession=s.suid;restreamViewerSamples=[];}
+  if(s&&total!==null&&(!restreamViewerSamples.length||Date.now()-restreamViewerSamples.at(-1).t>=9000)){
+    restreamViewerSamples.push({t:Date.now(),v:total});if(restreamViewerSamples.length>2160)restreamViewerSamples.shift();
+  }
+  const peak=restreamViewerSamples.length?Math.max(...restreamViewerSamples.map(x=>x.v)):null;
+  rsEl('restream-metrics').textContent='Watching: '+(total??'Unavailable')+(known.length<c.length?' (partial)':'')+' | Observed peak: '+(peak??'Unavailable');
+  rsEl('restream-ingest').textContent=s?([s.width&&s.height?s.width+' x '+s.height:null,s.fps!=null?s.fps.toFixed(1)+' fps':null,s.bitrate!=null?Math.round(s.bitrate/1000)+' kbps':null,s.loss!=null?'Loss rate '+s.loss:null].filter(Boolean).join(' | ')):'No current ingest telemetry';
+  renderRestreamViewerChart();renderRestreamChat();syncRestreamTitleTargets();
+}
+function drawRestreamComment(ctx){
+ ctx.save();ctx.setTransform(ctx.canvas.width/1920,0,0,ctx.canvas.height/1080,0,0);ctx.fillStyle='rgba(16,25,42,0.94)';ctx.fillRect(100,824,1720,176);ctx.fillStyle='#8bdcff';ctx.font='bold 40px sans-serif';ctx.fillText(restreamComment.author,140,878,1620);ctx.fillStyle='#fff';ctx.font='36px sans-serif';let line='',y=930;for(const word of restreamComment.text.split(/\s+/)){const next=line+' '+word;if(ctx.measureText(next).width>1620&&line){ctx.fillText(line.trim(),140,y,1620);y+=42;line=word;if(y>972)break;}else line=next;}if(y<=972)ctx.fillText(line.trim(),140,y,1620);ctx.restore();
+}
+function renderRestreamViewerChart(){
+ const canvas=rsEl('restream-viewer-chart'),ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;ctx.clearRect(0,0,w,h);
+ const a=restreamViewerSamples.slice(-180);if(!a.length){ctx.fillStyle='#aab5c5';ctx.font='18px sans-serif';ctx.fillText('Awaiting viewer data',12,28);return;}
+ const max=Math.max(1,...a.map(x=>x.v));ctx.strokeStyle='#738cb3';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,h-10);ctx.lineTo(w,h-10);ctx.stroke();
+ ctx.strokeStyle='#62c8ff';ctx.lineWidth=3;ctx.beginPath();a.forEach((x,i)=>{const px=10+i/Math.max(1,a.length-1)*(w-20),py=h-10-x.v/max*(h-22);i?ctx.lineTo(px,py):ctx.moveTo(px,py);});ctx.stroke();
+}
+let restreamChatKey='';
+function renderRestreamChat(){
+ const list=rsEl('restream-chat-list'),messages=restreamHealth.messages||[],key=JSON.stringify(messages.map(m=>[m.id,m.author,m.text,m.channelId]));if(key===restreamChatKey)return;restreamChatKey=key;
+ const atBottom=list.scrollHeight-list.scrollTop-list.clientHeight<35;const desired=[];
+ for(const m of messages){const row=document.createElement('div'),head=document.createElement('strong'),body=document.createElement('p'),btn=document.createElement('button');
+ const ch=restreamHealth.channels.find(c=>c.id===m.channelId);head.textContent=m.author+(ch?' | '+restreamChannelLabel(ch):'');body.textContent=m.text;btn.className='button secondary';btn.textContent='Show on air';btn.onclick=async()=>{if(await confirmAction('Display this comment on the broadcast?','Show comment'))restreamComment={author:m.author,text:m.text};};row.dataset.id=String(m.id);row.append(head,body,btn);desired.push(row);}window.streamMotion.syncList(list,desired);
+ if(atBottom)list.scrollTop=list.scrollHeight;
+}
+function syncRestreamTitleTargets(){
+ const el=rsEl('restream-title-target'),value=el.value,c=restreamHealth.channels;
+ const key=JSON.stringify(c.map(x=>[x.id,restreamChannelLabel(x),x.active]));
+ if(el.dataset.key===key)return;el.dataset.key=key;el.replaceChildren(new Option('All enabled destinations','all'));
+ for(const x of c)el.add(new Option(restreamChannelLabel(x),x.id));if([...el.options].some(o=>o.value===value))el.value=value;
+}
+rsEl('restream-title-save').onclick=async()=>{
+ const title=rsEl('restream-title').value.trim(),desc=rsEl('restream-description').value,selected=rsEl('restream-title-target').value;
+ if(!title)return;const ids=restreamHealth.channels.filter(c=>selected==='all'?c.active===true:String(c.id)===selected);
+ if(!ids.length)return;const btn=rsEl('restream-title-save');btn.disabled=true;
+ try{if(!await confirmAction('Update titles on '+ids.length+' destination(s)?','Update titles'))return;
+ const results=await Promise.allSettled(ids.map(c=>window.liturgiaStream.restreamTitle(c.id,title,desc)));
+ const failures=ids.filter((_,i)=>results[i].status==='rejected');
+ rsEl('restream-insights-status').textContent=failures.length?'Could not update: '+failures.map(restreamChannelLabel).join(', '):'Titles updated.';
+ }finally{btn.disabled=false;}
+};
+rsEl('restream-chat-reply').onclick=()=>window.liturgiaStream.openRestreamDashboard('chat');
+rsEl('restream-overlay-clear').onclick=()=>{restreamComment=null;};
+async function loadRestreamReports(){
+ const btn=rsEl('restream-report-refresh'),el=rsEl('restream-report-event');btn.disabled=true;
+ try{const events=await window.liturgiaStream.restreamHistory();el.replaceChildren(new Option('Select completed broadcast',''));for(const e of events)el.add(new Option((e.title||'Untitled')+(e.startedAt?' | '+new Date(e.startedAt*1000).toLocaleDateString():''),e.id));rsEl('restream-report').textContent=events.length?'Select a broadcast.':'No completed events returned.';}
+ catch(e){rsEl('restream-report').textContent=e.message;}finally{btn.disabled=false;}
+}
+rsEl('restream-report-refresh').onclick=()=>void loadRestreamReports();
+rsEl('restream-report-event').onchange=async()=>{
+ const el=rsEl('restream-report-event'),out=rsEl('restream-report'),id=el.value;
+ if(!id){out.textContent='Select a broadcast.';return;}out.textContent='Loading report...';
+ try{const d=await window.liturgiaStream.restreamAnalytics(id);if(el.value!==id)return;out.replaceChildren();const entries=[['Total',d.total],...Object.entries(d.byChannel||{}).map(([id,v])=>[restreamHealth.channels.find(c=>String(c.id)===id)?.displayName||'Channel '+id,v])];
+ for(const [name,v] of entries){if(!v)continue;const p=document.createElement('p');p.textContent=name+': Average '+(v.mean??'N/A')+' | Peak '+(v.max??'N/A')+' | Views '+(v.viewsTotal??'N/A')+' | Watch minutes '+(v.watchedTime==null?'N/A':Math.round(v.watchedTime/60));out.append(p);}}
+ catch(e){if(el.value===id)out.textContent=e.message;}
+};
+
+function isBuiltinScene(scene){return ['camera','camera-program','program'].includes(scene?.id);}
+function defaultEditableScene(id){
+ const camera=id!=='program',program=id!=='camera',layers=[];
+ if(camera)layers.push({...newLayer('camera'),id:'builtin-'+id+'-camera',x:0,y:0,width:logicalSize().width,height:logicalSize().height});
+ if(program)layers.push({...newLayer('program'),id:'builtin-'+id+'-program',transparent:camera});
+ return {id,name:camera?(program?'Camera + Liturgia':'Camera'):'Liturgia Fullscreen',custom:true,cameraVisible:camera,programVisible:program,layers};
+}
+document.getElementById('reset-builtin-scene').onclick=async()=>{
+ const scene=currentScene();if(!isBuiltinScene(scene)||!(await confirmAction('Reset this scene to its default sources and layout?','Reset scene')))return;
+ scenes[scenes.indexOf(scene)]=defaultEditableScene(scene.id);selectedLayerId='';renderScenes();persistScenes();
+};
+const sourceEditButton=document.getElementById('edit-sources');
+sourceEditButton.onclick=()=>{
+ cancelSourceDrag();
+ const editing=layerList.classList.toggle('source-editing');
+ sourceEditButton.setAttribute('aria-pressed',String(editing));sourceEditButton.title=editing?'Done editing':'Edit sources';
+ sourceEditButton.firstElementChild.className=editing?'fa-solid fa-check':'fa-solid fa-pen';
+ for(const row of layerList.children){row.querySelector('.source-actions').inert=editing;row.querySelector('.source-trash').inert=!editing;}
+};
+
+let sourceDrag=null,sourceDragRAF=0;
+const reducedSourceMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
+function sourceGhost(row){
+ const r=row.getBoundingClientRect(),ghost=row.cloneNode(true);
+ ghost.classList.add('source-drag-clone','source-editing');ghost.inert=true;ghost.setAttribute('aria-hidden','true');
+ Object.assign(ghost.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px',margin:'0'});
+ document.body.append(ghost);return ghost;
+}
+function sourceFlip(before,rows){
+ for(const row of rows){row.getAnimations().forEach(a=>a.cancel());const delta=(before.get(row.dataset.layerId)??row.getBoundingClientRect().top)-row.getBoundingClientRect().top;
+ if(Math.abs(delta)>1&&!reducedSourceMotion())row.animate([{transform:'translateY('+delta+'px)'},{transform:'none'}],{duration:260,easing:'cubic-bezier(.2,.8,.2,1)'});}
+}
+function sourceDragTick(){
+ const d=sourceDrag;if(!d?.clone)return;
+ if(!d.row.isConnected||currentScene()!==d.scene){cancelSourceDrag();return;}
+ const scroller=d.scroller,r=scroller.getBoundingClientRect();
+ const edge=Math.min(48,r.height/4),delta=d.y<r.top+edge?-Math.min(14,(r.top+edge-d.y)/3):d.y>r.bottom-edge?Math.min(14,(d.y-r.bottom+edge)/3):0;
+ if(delta)scroller.scrollTop+=delta;
+ const siblings=[...layerList.children].filter(r=>r!==d.row);
+ const target=siblings.find(r=>d.y<r.getBoundingClientRect().top-(getComputedStyle(r).transform==="none"?0:new DOMMatrixReadOnly(getComputedStyle(r).transform).m42)+r.offsetHeight/2);
+ if((target||null)!==d.row.nextElementSibling){
+ const before=new Map(siblings.map(r=>[r.dataset.layerId,r.getBoundingClientRect().top]));
+ if(target)target.before(d.row);else layerList.append(d.row);
+ sourceFlip(before,siblings);}
+ sourceDragRAF=requestAnimationFrame(sourceDragTick);
+}
+
+function cancelSourceDrag(){
+ const d=sourceDrag;if(!d)return;sourceDrag=null;cancelAnimationFrame(sourceDragRAF);sourceDragRAF=0;
+ d.clone?.remove();d.row.classList.remove('dragging');
+ if(layerList.hasPointerCapture(d.id))layerList.releasePointerCapture(d.id);
+ if(currentScene()===d.scene&&d.row.isConnected&&d.clone)renderCustomEditor();
+}
+layerList.addEventListener('pointerdown',e=>{
+ if(sourceDrag||!layerList.classList.contains('source-editing')||e.button!==0||e.target.closest('.source-trash'))return;
+ const row=e.target.closest('.layer-row');if(!row)return;
+ let scroller=layerList;while(scroller.parentElement&&getComputedStyle(scroller).overflowY!=='auto'&&getComputedStyle(scroller).overflowY!=='scroll')scroller=scroller.parentElement;
+ sourceDrag={row,id:e.pointerId,start:e.clientY,y:e.clientY,scene:currentScene(),clone:null,scroller};
+ e.preventDefault();
+});
+window.addEventListener('pointermove',e=>{
+ const d=sourceDrag;if(!d||d.id!==e.pointerId)return;if(e.pointerType==="mouse"&&e.buttons===0){cancelSourceDrag();return;}d.y=e.clientY;
+ if(!d.clone){if(Math.abs(e.clientY-d.start)<5)return;
+  const r=d.row.getBoundingClientRect();d.offset=d.start-r.top;d.clone=sourceGhost(d.row);try{layerList.setPointerCapture(e.pointerId);}catch{}d.row.classList.add('dragging');sourceDragRAF=requestAnimationFrame(sourceDragTick);}
+ d.clone.style.transform='translateY('+(e.clientY-d.offset-parseFloat(d.clone.style.top))+'px)';
+});
+function finishSourceDrag(e){
+ const d=sourceDrag;if(!d||d.id!==e.pointerId)return;
+
+ if(e.type==='pointercancel'){cancelSourceDrag();return;}
+ sourceDrag=null;cancelAnimationFrame(sourceDragRAF);sourceDragRAF=0;
+ if(!d.clone)return;
+ const from=d.clone.getBoundingClientRect(),to=d.row.getBoundingClientRect();d.row.classList.remove('dragging');d.clone.remove();
+ if(currentScene()===d.scene&&d.row.isConnected){
+  const order=[...layerList.children].map(r=>r.dataset.layerId).reverse(),map=new Map(d.scene.layers.map(l=>[l.id,l]));
+  if(order.length===map.size&&order.every(id=>map.has(id))){d.scene.layers=order.map(id=>map.get(id));persistScenes();}
+  renderCustomEditor();applyScene();
+  const row=[...layerList.children].find(r=>r.dataset.layerId===d.row.dataset.layerId);
+  if(row&&!reducedSourceMotion())row.animate([{transform:'translateY('+(from.top-to.top)+'px)'},{transform:'none'}],{duration:220,easing:'cubic-bezier(.2,.8,.2,1)'});
+ }
+}
+window.addEventListener('pointerup',finishSourceDrag);window.addEventListener('pointercancel',finishSourceDrag);
+
+window.addEventListener('blur',cancelSourceDrag);
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&sourceDrag)cancelSourceDrag();});
+
+
+
+layerList.addEventListener('click',e=>{if(layerList.classList.contains('source-editing')&&e.target.closest('.layer-select')){e.preventDefault();e.stopImmediatePropagation();}},true);
+
+var sceneFormat;
+function logicalSize(format=sceneFormat||{width:1920,height:1080}){
+ const w=Number(format.width)||1920,h=Number(format.height)||1080,k=1920/Math.max(w,h);
+ return {width:Math.round(w*k),height:Math.round(h*k)};
+}
+function syncFormatFields(format){
+ for(const [id,key] of [['canvas-width','width'],['canvas-height','height'],['canvas-fps','fps']])document.getElementById(id).value=format[key];
+}
+function readCustomFormat(){
+ const width=Number(document.getElementById('canvas-width').value),height=Number(document.getElementById('canvas-height').value),fps=Number(document.getElementById('canvas-fps').value);
+ return [width,height].every(n=>Number.isInteger(n)&&n>=160&&n<=3840&&n%2===0)&&Number.isInteger(fps)&&fps>=5&&fps<=60?{width,height,fps}:null;
+}
+function setCanvasFormat(format){const previous=sceneFormat&&logicalSize(sceneFormat);
+ sceneFormat={width:format.width||1920,height:format.height||1080,fps:format.fps||30};
+ const size=logicalSize();
+ if(previous&&(previous.width!==size.width||previous.height!==size.height)){
+  const k=Math.min(size.width/previous.width,size.height/previous.height);
+  for(const scene of scenes)for(const layer of scene.layers||[]){
+   if(Math.abs(layer.x)<1&&Math.abs(layer.y)<1&&Math.abs(layer.width-previous.width)<2&&Math.abs(layer.height-previous.height)<2)Object.assign(layer,{x:0,y:0,width:size.width,height:size.height});
+   else Object.assign(layer,{x:Math.round(layer.x*k+(size.width-previous.width*k)/2),y:Math.round(layer.y*k+(size.height-previous.height*k)/2),width:Math.max(20,Math.round(layer.width*k)),height:Math.max(20,Math.round(layer.height*k))});
+  }
+ }
+ for(const c of [preview,editorCanvas]){c.width=size.width;c.height=size.height;}
+ document.documentElement.style.setProperty('--stream-aspect',sceneFormat.width+'/'+sceneFormat.height);
+ const label=document.getElementById('scene-canvas-dimensions');if(label)label.textContent=sceneFormat.width+' x '+sceneFormat.height+' | Drag to move | corner to resize';
+ fitEditorCanvas();fitLiveCanvas();
+}
+document.getElementById('output-preset').addEventListener('change',e=>{const p=presetOutput[e.target.value];if(p)syncFormatFields(p);});
+for(const id of ['canvas-width','canvas-height','canvas-fps'])document.getElementById(id).addEventListener('input',()=>document.getElementById('output-preset').value='custom');
+function fitEditorCanvas(){
+ const wrap=editorCanvas.parentElement,panel=wrap.parentElement;if(panel.clientWidth<1||panel.clientHeight<1)return;
+ const styles=getComputedStyle(panel),children=Array.from(panel.children).filter(c=>c!==wrap&&getComputedStyle(c).display!=='none');
+ const aw=panel.clientWidth-parseFloat(styles.paddingLeft)-parseFloat(styles.paddingRight)-4;
+ const ah=panel.clientHeight-parseFloat(styles.paddingTop)-parseFloat(styles.paddingBottom)-children.reduce((n,c)=>n+c.offsetHeight+parseFloat(getComputedStyle(c).marginTop)+parseFloat(getComputedStyle(c).marginBottom),0)-4;
+ const r=logicalSize(),w=Math.max(1,Math.min(aw,ah*r.width/r.height));
+ wrap.style.width=w+'px';wrap.style.height=w*r.height/r.width+'px';
+}
+new ResizeObserver(fitEditorCanvas).observe(editorCanvas.parentElement.parentElement);
+function matchedSourceFormat(source,fps){
+ const w=source?.videoWidth||source?.naturalWidth||source?.width,h=source?.videoHeight||source?.naturalHeight||source?.height;
+ if(!Number.isFinite(w)||!Number.isFinite(h)||w<=0||h<=0)return null;
+ const k=Math.min(3840/Math.max(w,h),Math.max(1,160/Math.min(w,h)));
+ const width=Math.round(w*k/2)*2,height=Math.round(h*k/2)*2;
+ if(Math.min(width,height)<160||Math.max(width,height)>3840)return null;
+ return {width,height,fps};
+}
+document.getElementById('match-source-format').onclick=()=>{
+ const layer=selectedLayer();
+ const source=layer?.type==='camera'?cameraForLayer(layer):layer?.type==='image'?imageCache.get(layer.imagePath):['program','widgets'].includes(layer?.type)?programReceivers.get(layer.id)?.frame:null;
+ const format=matchedSourceFormat(source,Number(document.getElementById('canvas-fps').value)||30);
+ if(!format){destinationStatus.textContent='Select an available video or image source with supported dimensions in Scenes first.';return;}
+ syncFormatFields(format);document.getElementById('output-preset').value='custom';destinationStatus.textContent='Source dimensions selected. Save quality to apply.';
+};
+
+var cameraCaptures;
+function cameraIds(){return [...new Set([selectedDevices.cameraId,...(selectedDevices.cameraIds||[])].filter(Boolean))];}
+function cameraForLayer(layer){
+ const id=layer.deviceId||selectedDevices.cameraId||cameraIds()[0],v=cameraCaptures?.get(id)?.video;
+ return v?.readyState>=2?v:(!layer.deviceId||layer.deviceId===selectedDevices.cameraId)&&cameraStream&&sceneCameraPreview.readyState>=2?sceneCameraPreview:null;
+}
+async function openCameraInput(id){
+ if(!id)throw Error('Choose a camera device first.');
+ cameraCaptures ||= new Map();
+ const old=cameraCaptures.get(id);if(old)return old.promise;
+ const entry={};cameraCaptures.set(id,entry);
+ entry.promise=(async()=>{
+ const t=cameraStream?.getVideoTracks()[0];
+ entry.stream=t?.getSettings().deviceId===id&&t.readyState==='live'?cameraStream:await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:id}},audio:false});
+ const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=entry.stream;entry.video=v;await v.play();
+ if(id===selectedDevices.cameraId){cameraStream=entry.stream;sceneCameraPreview.srcObject=entry.stream;const p=document.getElementById('camera-preview');p.srcObject=entry.stream;p.hidden=false;}
+ applyScene();return entry;
+ })().catch(e=>{cameraCaptures.delete(id);entry.stream?.getTracks().forEach(t=>t.stop());throw e;});
+ return entry.promise;
+}
+var cameraFailedAt;
+async function syncSceneCameras(scene,strict=false){
+ if(!sceneHasSource(scene,'camera'))return;
+ const ids=scene.custom?scene.layers.filter(l=>l.visible&&l.type==='camera').map(l=>l.deviceId||selectedDevices.cameraId||cameraIds()[0]):[selectedDevices.cameraId];
+ if(!strict&&cameraFailedAt&&Date.now()-cameraFailedAt<3000)return;
+ try{await Promise.all([...new Set(ids)].filter(id=>strict||id).map(openCameraInput));}catch(e){cameraFailedAt=Date.now();if(strict)throw e;document.getElementById('video-message').textContent=e.message;}
+}
+function renderLayerCameraDevice(layer){
+ const panel=document.getElementById('layer-camera-settings'),select=document.getElementById('layer-camera-device');
+ panel.hidden=layer?.type!=='camera';if(panel.hidden)return;
+ const items=Array.from(document.getElementById('video-device').options).filter(o=>o.value);
+ select.replaceChildren(new Option('Default camera',''),...items.map(o=>new Option(o.text,o.value)));
+ if(layer.deviceId&&!items.some(o=>o.value===layer.deviceId))select.add(new Option('Saved camera (unavailable)',layer.deviceId));
+ select.value=layer.deviceId||'';
+}
+document.getElementById('layer-camera-device').onchange=async e=>{
+ const l=selectedLayer();if(l?.type!=='camera')return;
+ l.deviceId=e.target.value;if(l.deviceId){selectedDevices.cameraIds=[...new Set([...cameraIds(),l.deviceId])];await saveDeviceSelections();}
+ applyScene();persistScenes();renderMediaDeviceLists();
+};
+window.addEventListener('beforeunload',()=>{for(const c of cameraCaptures?.values()||[])c.stream?.getTracks().forEach(t=>t.stop());});
+
+function audioInputs(){
+ if(!Array.isArray(selectedDevices.audioInputs))selectedDevices.audioInputs=selectedDevices.microphoneId?[{id:selectedDevices.microphoneId,label:'Microphone',gain:1,muted:false}]:[];
+ return selectedDevices.audioInputs;
+}
+function deviceLabel(select,id,fallback){return Array.from(document.getElementById(select).options).find(o=>o.value===id)?.text||fallback;}
+function renderMediaDeviceLists(){
+ const v=document.getElementById('video-input-list'),a=document.getElementById('audio-input-list');v.replaceChildren();a.replaceChildren();
+ for(const id of cameraIds()){
+  const row=document.createElement('div');row.className='input-device-row';row.textContent=deviceLabel('video-device',id,'Saved camera');
+  const remove=document.createElement('button');remove.className='button secondary';remove.textContent='Remove';
+  remove.onclick=async()=>{if(scenes.some(s=>s.layers?.some(l=>l.type==='camera'&&(l.deviceId||selectedDevices.cameraId)===id))){document.getElementById('video-message').textContent='Remove this camera from its scenes first.';return;}selectedDevices.cameraIds=cameraIds().filter(x=>x!==id);if(selectedDevices.cameraId===id)selectedDevices.cameraId=selectedDevices.cameraIds[0]||'';const c=cameraCaptures?.get(id);c?.stream?.getTracks().forEach(t=>t.stop());cameraCaptures?.delete(id);await saveDeviceSelections();renderMediaDeviceLists();};
+  row.append(remove);v.append(row);
+ }
+ for(const input of audioInputs()){
+  const row=document.createElement('div');row.className='input-device-row';row.textContent=input.label;
+  const remove=document.createElement('button');remove.className='button secondary';remove.textContent='Remove';remove.onclick=()=>void removeAudioInput(input.id);row.append(remove);a.append(row);
+ }
+ renderMixer();
+}
+
+document.getElementById('add-video-device').onclick=async()=>{
+ const id=document.getElementById('video-device').value;if(!id)return;
+ selectedDevices.cameraIds=[...new Set([...cameraIds(),id])];if(!selectedDevices.cameraId)selectedDevices.cameraId=id;
+ await saveDeviceSelections();renderMediaDeviceLists();renderLayerCameraDevice(selectedLayer());
+ try{await openCameraInput(id);applyScene();}catch(e){document.getElementById('video-message').textContent=e.message;}
+};
+document.getElementById('add-audio-device').onclick=async()=>{
+ const id=document.getElementById('audio-device').value;if(!id||audioInputs().some(i=>i.id===id))return;
+ const input={id,label:deviceLabel('audio-device',id,'Microphone'),gain:1,muted:false};audioInputs().push(input);
+ selectedDevices.microphoneId=audioInputs()[0]?.id||'';
+ try{if(outputAudioContext&&mixMaster)await attachAudioInput(input);}catch(e){selectedDevices.audioInputs=audioInputs().filter(i=>i.id!==id);selectedDevices.microphoneId=audioInputs()[0]?.id||'';document.getElementById('audio-message').textContent=e.message;return;}
+ await saveDeviceSelections();renderMediaDeviceLists();
+};
+async function removeAudioInput(id){
+ selectedDevices.audioInputs=audioInputs().filter(i=>i.id!==id);selectedDevices.microphoneId=audioInputs()[0]?.id||'';
+ detachAudioInput(id);await saveDeviceSelections();renderMediaDeviceLists();
+}
+
+var mixMaster,mixInputs,mixGeneration,mixProtection,mixMasterRack;const mixPending=new Map(),mixRetryAt=new Map();
+function createMixMeter(context){
+ const node=context.createAnalyser();node.fftSize=2048;
+ return {node,buffer:new Float32Array(node.fftSize)};
+}
+function connectMixProtection(context,master,destination){
+ const compressor=context.createDynamicsCompressor(),ceiling=context.createWaveShaper(),meter=createMixMeter(context);
+ compressor.threshold.value=-6;compressor.knee.value=0;compressor.ratio.value=20;compressor.attack.value=.003;compressor.release.value=.15;
+ const limit=.98,curve=new Float32Array(2049);
+ for(let i=0;i<curve.length;i++)curve[i]=Math.max(-limit,Math.min(limit,i/1024-1));
+ ceiling.curve=curve;master.connect(compressor).connect(ceiling).connect(meter.node).connect(destination);
+ return {compressor,ceiling,meter};
+}
+function updateMixGains(){
+ if(!outputAudioContext||!mixMaster)return;
+ const now=outputAudioContext.currentTime;
+ mixMaster.gain.setTargetAtTime(selectedDevices.masterMuted?0:selectedDevices.masterGain??1,now,.015);
+ for(const i of audioInputs()){const node=mixInputs?.get(i.id)?.gain;if(node)node.gain.setTargetAtTime(i.muted?0:i.gain??1,now,.015);}
+}
+async function attachAudioInput(input){
+ const pending=mixPending.get(input.id);if(pending)return pending;
+ const job=openMixInput(input);mixPending.set(input.id,job);try{return await job;}finally{if(mixPending.get(input.id)===job)mixPending.delete(input.id);}
+}
+async function openMixInput(input){
+ if(!outputAudioContext||!mixMaster||mixInputs.has(input.id))return;
+ const context=outputAudioContext,master=mixMaster,generation=mixGeneration;
+ const track=audioStream?.getAudioTracks()[0],shared=track?.getSettings().deviceId===input.id&&track.readyState==='live';
+ const stream=shared?audioStream:await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:input.id}},video:false});
+ const current=audioInputs().find(i=>i.id===input.id);if(generation!==mixGeneration||!current||context!==outputAudioContext||master!==mixMaster){if(!shared)stream.getTracks().forEach(t=>t.stop());return;}
+ let source,gain,meter,rack;try{source=context.createMediaStreamSource(stream);gain=context.createGain();gain.gain.value=current.muted?0:current.gain??1;meter=createMixMeter(context);rack=streamAudioEffects.createRack(context);rack.update(current.effects);source.connect(rack.input);rack.output.connect(gain).connect(meter.node).connect(mixMasterRack.input);mixInputs.set(input.id,{source,gain,stream,shared,meter,rack});mixRetryAt.delete(input.id);}catch(error){source?.disconnect();rack?.dispose();gain?.disconnect();meter?.node.disconnect();if(!shared)stream.getTracks().forEach(t=>t.stop());throw error;}
+ for(const t of stream.getAudioTracks())t.addEventListener("ended",()=>{if(mixInputs?.get(input.id)?.stream!==stream)return;detachAudioInput(input.id);mixRetryAt.set(input.id,Date.now()+1000);},{once:true});
+}
+function detachAudioInput(id){
+ const entry=mixInputs?.get(id);if(!entry)return;entry.source.disconnect();entry.rack?.dispose();entry.gain.disconnect();entry.meter?.node.disconnect();if(!entry.shared)entry.stream.getTracks().forEach(t=>t.stop());mixInputs.delete(id);
+}
+function cleanupMixer(){mixGeneration=(mixGeneration||0)+1;mixPending.clear();mixRetryAt.clear();for(const id of mixInputs?.keys()||[])detachAudioInput(id);mixMasterRack?.dispose();mixMasterRack=null;mixMaster?.disconnect();mixProtection?.compressor.disconnect();mixProtection?.ceiling.disconnect();mixProtection?.meter.node.disconnect();mixMaster=null;mixProtection=null;}
+async function connectMixer(destination){
+ cleanupMixer();mixInputs=new Map();mixMaster=outputAudioContext.createGain();mixMasterRack=streamAudioEffects.createRack(outputAudioContext);mixMasterRack.update(selectedDevices.masterEffects);mixMasterRack.output.connect(mixMaster);mixProtection=connectMixProtection(outputAudioContext,mixMaster,destination);updateMixGains();
+ const generation=mixGeneration;for(const input of audioInputs()){if(generation!==mixGeneration)return;try{await attachAudioInput(input);}catch{if(generation===mixGeneration)mixRetryAt.set(input.id,Date.now()+3000);}}
+}
+
+function renderMixer(){
+ const box=document.getElementById('audio-mixer-channels');box.replaceChildren();
+ const master={label:'Master',gain:selectedDevices.masterGain??1,muted:!!selectedDevices.masterMuted};
+ for(const item of [master,...audioInputs()]){
+  const isMaster=item===master,row=document.createElement('div');row.className='mixer-channel';row.dataset.meterId=isMaster?'master':item.id;
+  const name=document.createElement('label');name.textContent=item.label;
+  const value=document.createElement('span');value.textContent=Math.round(item.gain*100)+'%';
+  const slider=document.createElement('input');slider.type='range';slider.min=0;slider.max=100;slider.value=Math.round(item.gain*100);slider.setAttribute('aria-label',item.label+' volume');
+  const mute=document.createElement('button');mute.className='button secondary';mute.setAttribute('aria-label','Mute '+item.label);
+  function reflect(){mute.textContent=item.muted?'Unmute':'Mute';mute.setAttribute('aria-pressed',String(item.muted));}reflect();
+  slider.oninput=()=>{item.gain=Number(slider.value)/100;if(isMaster)selectedDevices.masterGain=item.gain;value.textContent=slider.value+'%';updateMixGains();};
+  slider.onchange=()=>void saveDeviceSelections();
+  mute.onclick=()=>{item.muted=!item.muted;if(isMaster)selectedDevices.masterMuted=item.muted;reflect();updateMixGains();void saveDeviceSelections();};
+    const meter=document.createElement('meter');meter.className='mixer-level';meter.min=-60;meter.max=0;meter.low=-36;meter.high=-6;meter.optimum=-18;meter.value=-60;meter.setAttribute('aria-label',item.label+' peak audio level');
+  const level=document.createElement('small');level.className='mixer-db';level.textContent='No signal';
+  row.append(name,value,slider,mute,meter,level);row.append(streamAudioEffects.controls(item.label,isMaster?selectedDevices.masterEffects:item.effects,(cfg,save)=>{if(isMaster){selectedDevices.masterEffects=cfg;mixMasterRack?.update(cfg);}else{item.effects=cfg;mixInputs?.get(item.id)?.rack?.update(cfg);}if(save)void saveDeviceSelections();}));box.append(row);
+ }
+}
+async function recoverMixInputs(){
+ if(!outputAudioContext||!mixMaster)return;
+ const generation=mixGeneration;
+ for(const input of audioInputs()){
+  const entry=mixInputs.get(input.id);
+  if(entry&&!entry.stream.getAudioTracks().some(t=>t.readyState==='live')){detachAudioInput(input.id);mixRetryAt.set(input.id,Date.now()+1000);}
+  if(mixInputs.has(input.id)||mixPending.has(input.id)||(mixRetryAt.get(input.id)||0)>Date.now())continue;
+  try{await attachAudioInput(input);}catch{if(generation===mixGeneration)mixRetryAt.set(input.id,Date.now()+5000);}
+  if(generation!==mixGeneration)return;
+ }
+}
+window.setInterval(()=>void recoverMixInputs(),2000);
+navigator.mediaDevices?.addEventListener('devicechange',()=>void recoverMixInputs());
+function readMixPeak(meter){
+ if(!meter)return -60;
+ meter.node.getFloatTimeDomainData(meter.buffer);let peak=0;
+ for(const v of meter.buffer)peak=Math.max(peak,Math.abs(v));
+ return Math.max(-60,20*Math.log10(Math.max(peak,.001)));
+}
+function updateMixerMeters(){
+ if(mixerPanel.hidden)return;
+ for(const row of document.querySelectorAll('#audio-mixer-channels .mixer-channel')){
+  const id=row.dataset.meterId,meter=id==='master'?mixProtection?.meter:mixInputs?.get(id)?.meter;
+  const db=readMixPeak(meter),el=row.querySelector('.mixer-level'),label=row.querySelector('.mixer-db');
+  el.value=Math.min(0,db);label.textContent=!meter?(mixMaster&&id!=='master'?'Unavailable - retrying':'Inactive'):db<=-60?'No signal':db.toFixed(1)+' dBFS';
+  row.classList.toggle('mixer-overload',db>=0);
+  const status=row.querySelector('.vst-status'),rack=id==='master'?mixMasterRack:mixInputs?.get(id)?.rack,fx=id==='master'?selectedDevices.masterEffects:audioInputs().find(i=>i.id===id)?.effects;
+  row.querySelector('.audio-effects')?.renderVstParameters?.(rack?.getParameters()||[]);
+  if(status){const next=rack?.getStatus()||(fx?.vstPath?(fx.vstEnabled?'Configured; loads with the audio mix':'VST3 bypassed'):'No plugin');if(status.textContent!==next)status.textContent=next;}
+ }
+}
+const mixerToggle=document.getElementById('audio-mixer-toggle'),mixerPanel=document.getElementById('audio-mixer-panel');
+window.setInterval(updateMixerMeters,100);
+const mixerPage=document.getElementById('page-live'),mixerReduce=matchMedia('(prefers-reduced-motion: reduce)');
+let mixerOpen=false,mixerJob=null,mixerEpoch=0;
+const mixerVisual={opacity:0,x:16,y:35,scale:.78,rotate:-2.6};
+const mixerReveal=new Map();
+function paintMixerMotion(){
+ const v=mixerVisual;
+ mixerPanel.style.opacity=String(Math.max(0,Math.min(1,v.opacity)));
+ mixerPanel.style.transform='translate3d('+v.x+'px,'+v.y+'px,0) scale('+v.scale+') rotate('+v.rotate+'deg)';
+}
+function clearMixerReveal(){
+ for(const [el,j] of mixerReveal){j.anim?.cancel();el.style.opacity='';el.style.transform='';}
+ mixerReveal.clear();
+}
+function revealMixerContents(fresh){
+ const elements=[mixerPanel.querySelector('.dock-heading'),...mixerPanel.querySelectorAll('.mixer-channel')].filter(Boolean).slice(0,9);
+ for(const [i,el] of elements.entries()){
+  const old=mixerReveal.get(el);if(!fresh&&!old)continue;old?.anim?.cancel();
+  const v=old?.value||{n:0};const job={value:v,anim:null};mixerReveal.set(el,job);
+  const paint=()=>{el.style.opacity=String(Math.max(0,Math.min(1,v.n)));el.style.transform='translate3d('+((1-v.n)*(i?12:24))+'px,'+((1-v.n)*12)+'px,0)';};
+  paint();job.anim=window.anime.animate(v,{n:1,delay:125+i*38,duration:390,ease:window.anime.spring({duration:390,bounce:.14}),onUpdate:paint,onComplete:()=>{if(mixerReveal.get(el)===job){el.style.opacity='';el.style.transform='';mixerReveal.delete(el);}}});
+ }
+}
+
+function setMixerOpen(open,immediate=false){
+ open=!!open&&mixerPage.classList.contains('active');
+ if(open===mixerOpen&&!immediate)return;
+ const fresh=mixerPanel.hidden,epoch=++mixerEpoch;
+ mixerJob?.cancel();mixerJob=null;mixerOpen=open;
+ mixerToggle.setAttribute('aria-expanded',String(open));
+ mixerPanel.inert=!open;mixerPanel.setAttribute('aria-hidden',String(!open));
+ if(!open&&mixerPanel.contains(document.activeElement)&&mixerPage.classList.contains('active'))mixerToggle.focus({preventScroll:true});
+ if(open)mixerPanel.hidden=false;
+ const target=open?{opacity:1,x:0,y:0,scale:1,rotate:0}:{opacity:0,x:13,y:25,scale:.86,rotate:-1.6};
+ const finish=()=>{if(epoch!==mixerEpoch)return;mixerJob=null;Object.assign(mixerVisual,target);mixerPanel.hidden=!open;mixerPanel.style.opacity='';mixerPanel.style.transform='';if(!open||immediate||mixerReduce.matches)clearMixerReveal();};
+ if(immediate||mixerReduce.matches||document.hidden||!window.anime?.animate){finish();return;}
+ if(fresh&&open)Object.assign(mixerVisual,{opacity:0,x:16,y:35,scale:.78,rotate:-2.6});
+ window.streamMotion.resumeVisibleMotion();paintMixerMotion();
+ if(open)revealMixerContents(fresh);else for(const j of mixerReveal.values())j.anim?.cancel();
+ mixerJob=window.anime.animate(mixerVisual,{...target,duration:open?550:250,ease:open?window.anime.spring({duration:550,bounce:.16}):'in(3)',onUpdate:paintMixerMotion,onComplete:finish});
+}
+mixerToggle.setAttribute('aria-controls','audio-mixer-panel');
+mixerPanel.inert=true;mixerPanel.setAttribute('aria-hidden','true');
+mixerToggle.onclick=()=>setMixerOpen(!mixerOpen);
+new MutationObserver(()=>{if(!mixerPage.classList.contains('active'))setMixerOpen(false,true);}).observe(mixerPage,{attributes:true,attributeFilter:['class']});
+mixerReduce.addEventListener('change',()=>{if(mixerReduce.matches)setMixerOpen(mixerOpen,true);});
+window.addEventListener('pagehide',()=>setMixerOpen(false,true));
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&mixerOpen&&!document.querySelector('dialog[open]')){e.preventDefault();setMixerOpen(false);}});
+
+function fitLiveCanvas(){
+ const frame=document.querySelector('#page-live .preview-frame');if(!frame)return;const panel=frame.parentElement;
+ if(!panel.clientWidth||!panel.clientHeight)return;
+ const cs=getComputedStyle(panel),r=logicalSize();
+ const w=panel.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)-2;
+ const h=panel.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom)-Array.from(panel.children).filter(c=>c!==frame).reduce((n,c)=>n+c.offsetHeight,0)-2;
+ const width=Math.max(1,Math.min(w,h*r.width/r.height));frame.style.width=width+'px';frame.style.height=width*r.height/r.width+'px';
+}
+new ResizeObserver(fitLiveCanvas).observe(document.querySelector('#page-live .preview-card'));
+const perfCounters={frames:0,paintMs:0,bytes:0};
+const perfPanel=document.getElementById('performance-panel'),perfToggle=document.getElementById('performance-toggle'),perfValues=document.getElementById('performance-values'),perfMessage=document.getElementById('performance-message');
+let perfOutputPrevious=null,perfPrevious=null,perfLocal={},perfPending=false,perfEpoch=0;
+function sampleRenderPerf(){
+ const now=performance.now(),current={...perfCounters,now},previous=perfPrevious;perfPrevious=current;
+ const seconds=previous?(now-previous.now)/1000:0,frames=previous?current.frames-previous.frames:0;
+ return {fps:outputActive&&seconds>0?frames/seconds:null,targetFps:outputActive?currentOutputConfig?.fps??null:null,paintMs:frames>0?(current.paintMs-previous.paintMs)/frames:null,inputKbps:outputActive&&seconds>0?(current.bytes-previous.bytes)*.008/seconds:null,pendingChunks:outputActive?outputPendingWrites.size:0};
+}
+const perfFmt=(v,unit='',places=1)=>Number.isFinite(v)?v.toFixed(places)+unit:'Unavailable';
+async function refreshPerformance(){
+ if(perfPanel.hidden||perfToggle.getAttribute('aria-expanded')!=='true'||perfPending)return;
+ const epoch=perfEpoch;perfPending=true;perfLocal=sampleRenderPerf();
+ try{
+  const {resources:r,output:o,processes=[],hardware={}}=await window.liturgiaStream.getPerformance();if(epoch!==perfEpoch)return;
+
+  const rows=[['System CPU',perfFmt(r.systemCpu,'%')],['App CPU (Electron)',perfFmt(r.appCpu,'%')],['App working set (sum)',perfFmt(r.appWorkingSetKiB==null?null:r.appWorkingSetKiB/1024,' MiB')],['System RAM used',perfFmt((r.systemRamBytes-r.systemFreeBytes)/1073741824,' GiB')],['Render / target FPS',perfFmt(perfLocal.fps)+' / '+perfFmt(perfLocal.targetFps)],['Mean scene paint',perfFmt(perfLocal.paintMs,' ms')],['Recorder input',perfFmt(perfLocal.inputKbps,' kbps',0)],['Pending IPC chunks',perfFmt(perfLocal.pendingChunks,'',0)]];
+  const add=(label,m,q)=>{rows.push([label+' FPS',perfFmt(m?.fps)],[label+' bitrate',perfFmt(m?.bitrate,' kbps',0)],[label+' discarded frames',perfFmt(m?.drop_frames,'',0)],[label+' pipe backlog',perfFmt(q==null?null:q/1024,' KiB')]);};
+  add('Encoder',o.encoderMetrics,o.encoderQueueBytes);for(const p of o.sources)add('Publisher '+p.number,p.metrics,p.queueBytes);
+  for(const p of processes){rows.push([p.label+' CPU',perfFmt(p.cpu,'%')],[p.label+' working set',perfFmt(p.ramBytes==null?null:p.ramBytes/1048576,' MiB')]);}
+  for(const g of hardware.gpu||[])rows.push([g.label+' busiest GPU engine',perfFmt(g.busiestEnginePct,'%')],[g.label+' dedicated GPU memory',perfFmt(g.dedicatedBytes==null?null:g.dedicatedBytes/1048576,' MiB')],[g.label+' shared GPU memory',perfFmt(g.sharedBytes==null?null:g.sharedBytes/1048576,' MiB')]);
+  rows.push(['System network upload',perfFmt(hardware.network?.txKbps,' kbps',0)],['System network download',perfFmt(hardware.network?.rxKbps,' kbps',0)]);
+  const status=window.streamDiagnosticHealth.classify(perfLocal,o,perfOutputPrevious,outputActive?restreamHealth?.incoming:null);perfOutputPrevious=o;
+  rows.push(['Render health',status.render],['Encoder health',status.encoder],...status.publishers.map(p=>['Publisher '+p.number+' health',p.status]),['Remote loss',status.remote]);
+  const nodes=rows.map(([label,value])=>{const row=document.createElement('div'),k=document.createElement('span'),v=document.createElement('strong');row.className='performance-row';row.dataset.id=label;k.textContent=label;v.textContent=value;row.append(k,v);return row;});
+  window.streamMotion.syncList(perfValues,nodes);perfMessage.textContent='FFmpeg discards are not network packet loss. GPU and network counters are Windows-only. Network totals include other applications; GPU memory sums may include shared allocations.';
+ }catch{if(epoch===perfEpoch)perfMessage.textContent='Diagnostics unavailable.';}finally{perfPending=false;}
+}
+
+function togglePerformance(open){
+ perfEpoch++;perfPrevious=null;perfOutputPrevious=null;perfToggle.setAttribute('aria-expanded',String(open));window.streamMotion.show(perfPanel,open);if(open)void refreshPerformance();
+}
+perfToggle.onclick=()=>togglePerformance(perfToggle.getAttribute('aria-expanded')!=='true');
+document.getElementById('performance-close').onclick=()=>togglePerformance(false);
+document.getElementById('performance-export').onclick=async()=>{try{if(await window.liturgiaStream.exportPerformance(perfLocal))perfMessage.textContent='Report exported.';}catch{perfMessage.textContent='Could not export report.';}};
+window.setInterval(()=>void refreshPerformance(),2000);
