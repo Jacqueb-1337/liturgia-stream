@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const {normalize:normalizeEffects}=require('./audioEffects');
+const wirelessAudio=require('./wirelessAudioSlots');
 const { normalizedEncoderChoice } = require('./ffmpegRuntime');
 const { normalizedRenderingGpu } = require('./windowsGpuPreference');
 
@@ -52,7 +53,12 @@ function normalizeDeviceConfig(d={}){
  if(Array.isArray(d.cameraIds))result.cameraIds=[...new Set(d.cameraIds.map(x=>String(x).slice(0,512)).filter(Boolean))].slice(0,12);
  if(Array.isArray(d.wirelessCameras))result.wirelessCameras=require('./wirelessCameraServer').normalizeSlots(d.wirelessCameras);
  const gain=x=>Number.isFinite(Number(x))?Math.max(0,Math.min(1,Number(x))):1;
- if(Array.isArray(d.audioInputs))result.audioInputs=d.audioInputs.slice(0,12).filter(x=>x?.id).map(x=>({id:String(x.id).slice(0,512),label:String(x.label||'Microphone').slice(0,120),gain:gain(x.gain),muted:x.muted===true,...(x.effects?{effects:normalizeEffects(x.effects)}:{})}));
+ if(Array.isArray(d.audioInputs)||result.wirelessCameras?.length||wirelessAudio.isAudio(result.microphoneId)){
+  const inputs=Array.isArray(d.audioInputs)?d.audioInputs:result.microphoneId&&!wirelessAudio.isAudio(result.microphoneId)?[{id:result.microphoneId,label:'Microphone',gain:1,muted:false}]:[];
+  const normalized=inputs.filter(x=>x?.id).map(x=>({id:String(x.id).slice(0,512),label:String(x.label||'Microphone').slice(0,120),gain:gain(x.gain),muted:x.muted===true,...(x.effects?{effects:normalizeEffects(x.effects)}:{})}));
+  result.audioInputs=wirelessAudio.reconcile(normalized,result.wirelessCameras);
+  if(!result.audioInputs.some(i=>i.id===result.microphoneId))result.microphoneId=result.audioInputs[0]?.id||'';
+ }
  if(d.masterGain!=null)result.masterGain=gain(d.masterGain);
  if(d.masterEffects)result.masterEffects=normalizeEffects(d.masterEffects);
  if(d.masterMuted!=null)result.masterMuted=d.masterMuted===true;
