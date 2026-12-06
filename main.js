@@ -19,6 +19,7 @@ const fs = require('fs');
 const { execFile } = require('child_process');
 
 let mainWindow = null;
+let wirelessServer = null;
 let bonjour = null;
 let browser = null;
 const discovered = new Map();
@@ -147,6 +148,7 @@ function requestWorshipDisplayProfiles(key,method='GET',id=null,body=null) {
 }
 
 function startDiscovery() {
+  wirelessServer?.stop();
   if (browser) browser.stop();
   if (bonjour) bonjour.destroy();
   discovered.clear();
@@ -193,6 +195,7 @@ function createWindow() {
   mainWindow.webContents.on('will-navigate',(e,url)=>{e.preventDefault();if(safeWebUrl(url))openWebWindow(url,{parent:mainWindow});});
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
   mainWindow.on('closed', () => {
+    wirelessServer?.stop();
     mainWindow = null;
     if (process.platform !== 'darwin') app.quit();
   });
@@ -208,6 +211,14 @@ app.whenReady().then(() => {
         {packaged:true,executablePath:process.execPath})).catch(error =>
       console.warn('[Stream GPU]', error.message));
   }
+  wirelessServer = require('./wirelessCameraServer').createWirelessCameraServer({userData:app.getPath('userData'),dialog,window:()=>mainWindow,notify:m=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('wireless:signal',m);}});
+  const wirelessIpc=(name,fn)=>ipcMain.handle('wireless:'+name,(event,arg)=>{if(event.sender!==mainWindow?.webContents)throw Error('Unauthorized');return fn(arg);});
+  wirelessIpc('status',()=>wirelessServer.status());
+  wirelessIpc('start',()=>wirelessServer.start());
+  wirelessIpc('configure',arg=>wirelessServer.configure(arg));
+  wirelessIpc('slots',arg=>wirelessServer.setSlots(arg));
+  wirelessIpc('send',arg=>wirelessServer.signal(arg));
+  wirelessIpc('qr',url=>{if(typeof url!=='string'||url.length>1024||!url.startsWith(wirelessServer.status().url+'/#')||!wirelessServer.status().url)throw Error('Invalid pairing URL');const qr=require('qrcode-generator')(0,'M');qr.addData(url);qr.make();return qr.createDataURL(5,20);});
   outputManager = new MultiOutputManager();
   const diagnosticLog = (category, details = {}) => {
     const safe = JSON.parse(JSON.stringify(details, (key, value) => {
