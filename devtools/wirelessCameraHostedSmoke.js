@@ -1,0 +1,43 @@
+'use strict';
+// Isolated hosted API test, using the browser's normal public TLS trust.
+const {app,BrowserWindow,session}=require('electron');
+const fs=require('fs/promises'),os=require('os'),path=require('path'),crypto=require('crypto');
+app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(fn,label,ms=45000){const end=Date.now()+ms;let last;while(Date.now()<end){try{last=await fn();if(last)return last;}catch(e){last=e.message;}await wait(250);}throw Error('Timed out: '+label+' ('+last+')');}
+let dir,phone,receiver;
+(async()=>{
+ dir=await fs.mkdtemp(path.join(os.tmpdir(),'liturgia-wireless-e2e-'));
+ app.setPath('userData',dir);
+ const id='wireless:'+crypto.randomUUID(),token=crypto.randomBytes(32).toString('hex'),slot={id,token,name:'Smoke test',number:1};
+ await fs.writeFile(path.join(dir,'settings.json'),JSON.stringify({devices:{cameraId:id,cameraIds:[id],wirelessCameras:[slot]},activeSceneId:'camera'}));
+ require('../main');
+ await app.whenReady();
+ receiver=await until(()=>BrowserWindow.getAllWindows().find(w=>!w.isDestroyed()&&w.webContents.getURL().endsWith('index.html')),'main renderer');
+ receiver.hide();
+ const rx=source=>receiver.webContents.executeJavaScript(source);
+ const server=await until(()=>rx('window.liturgiaStream?.wirelessStatus().then(s=>s.online?.includes('+JSON.stringify(id)+')?s:null)'),'hosted registration');
+ const url=server.url, pairingId=server.pairIds[id];
+ const qr=await rx('window.liturgiaStream.wirelessQr('+JSON.stringify(url+'/#'+new URLSearchParams({id:pairingId,token}))+')');
+ if(!qr.startsWith('data:image/gif;base64,'))throw Error('Pairing QR not generated');
+ console.log('PAIRING QR OK');
+ const partition=session.fromPartition('wireless-smoke-'+crypto.randomUUID());
+ partition.setPermissionRequestHandler((_wc,permission,done)=>done(permission==='media'));
+ partition.setPermissionCheckHandler((_wc,permission)=>permission==='media');
+ phone=new BrowserWindow({show:false,webPreferences:{session:partition,backgroundThrottling:false,contextIsolation:true,nodeIntegration:false}});
+ await phone.loadURL(url+'/#'+new URLSearchParams({id:pairingId,token}));
+ const tx=s=>phone.webContents.executeJavaScript(s,true);
+ await tx("document.getElementById('start').click()");
+ const video=()=>rx('(()=>{const v=window.wirelessCameras.video('+JSON.stringify(id)+');return v&&v.videoWidth&&v.videoHeight?[v.videoWidth,v.videoHeight]:null;})()');
+ console.log('FIRST VIDEO',await until(video,'first hosted camera video'));
+ const scene=await rx('currentScene().layers.some(l=>l.type==="camera")&&cameraForLayer(currentScene().layers.find(l=>l.type==="camera"))===window.wirelessCameras.video('+JSON.stringify(id)+')');
+ if(!scene)throw Error('Camera is not routed through scene layer');
+ await tx("document.getElementById('stop').click()");
+ await until(()=>rx('window.wirelessCameras.state('+JSON.stringify(id)+')==="Awaiting connection"&&!window.wirelessCameras.video('+JSON.stringify(id)+')&&cameraIds().includes('+JSON.stringify(id)+')'),'persistent disconnected slot');
+ await tx("document.getElementById('start').click()");
+ console.log('RECONNECTED VIDEO',await until(video,'reconnected camera video'));
+ console.log('PASS: real browser camera to WebRTC to Stream scene, disconnect and reconnect');
+ await tx("document.getElementById('stop').click()");await rx('window.liturgiaStream.wirelessSetSlots([])'); await wait(5000);
+ phone.destroy();receiver.destroy();app.exit(0);
+})().catch(e=>{console.error(e);phone?.destroy();receiver?.destroy();app.exit(1);});

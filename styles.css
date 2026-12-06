@@ -1263,3 +1263,11 @@ button.fx-add:not(:disabled){transition:background-color 120ms ease;scale:none}b
 #program-pip.minimized .pip-grab{cursor:pointer}
 #program-pip .pip-grab:focus-visible{border-radius:inherit}
 @media(prefers-reduced-motion:reduce){#program-pip .pip-minimized-dot{transition:none}}
+
+/* Wireless camera pairing and LAN certificate setup */
+.wireless-camera-dialog { width:min(520px,calc(100vw - 32px)); max-height:calc(100vh - 48px); overflow:auto; }
+.wireless-camera-dialog form {display:flex; flex-direction:column; gap:12px;}
+.wireless-camera-dialog label {display:grid;gap:6px;}
+.wireless-camera-dialog input,.wireless-camera-dialog select {width:100%;min-width:0;}
+.wireless-camera-dialog p {margin:0;overflow-wrap:anywhere;}
+.wireless-camera-dialog img {align-self:center;background:white;padding:8px;border-radius:8px;object-fit:contain;}
