@@ -162,7 +162,8 @@ function buildWebmOutputArgs(options = {}) {
   const args = [
     '-hide_banner', '-loglevel', 'verbose',
     '-progress', 'pipe:2', '-stats_period', '1',
-    '-fflags', '+genpts', '-thread_queue_size', '512',
+    // Modern FFmpeg removed input thread_queue_size; automatic input queues suffice.
+    '-fflags', '+genpts',
     '-f', 'webm', '-i', 'pipe:0',
     '-map', '0:v:0', '-map', '0:a:0',
     '-vf', `scale=${width}:${height}:flags=bicubic`,
