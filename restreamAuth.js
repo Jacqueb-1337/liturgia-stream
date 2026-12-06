@@ -35,7 +35,7 @@ async function authorize({clientId, openExternal, signal, timeout=300000}) {
 }
 module.exports={authorize,REDIRECT,SCOPES};
 const fs=require('fs/promises'),path=require('path');
-function createRestreamClient({directory,safeStorage,openExternal,clientId,brokerUrl,fetchImpl=globalThis.fetch}) {
+function createRestreamClient({directory,safeStorage,openExternal,clientId,brokerUrl,fetchImpl=(...args)=>globalThis.fetch(...args)}) {
   const file=path.join(directory,'restream-account.enc');
   let busy=false, authorization;
   async function request(url,options,stage){
