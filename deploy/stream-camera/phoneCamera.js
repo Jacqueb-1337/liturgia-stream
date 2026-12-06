@@ -15,7 +15,7 @@ async function connect(){
   const peer=new RTCPeerConnection({iceServers:[]});pc=peer;
   const deadline=Date.now()+30000;let answerSet=false;
   peer.onconnectionstatechange=()=>{if(pc!==peer)return;if(peer.connectionState==='connected'){attempts=0;status('Connected to Liturgia Stream');}else if(['failed','disconnected'].includes(peer.connectionState))reconnect();};
-  for(const t of stream.getVideoTracks())peer.addTrack(t,stream);
+  for(const t of stream.getTracks())peer.addTrack(t,stream);
   await peer.setLocalDescription(await peer.createOffer());await gathering(peer);
   if(g!==generation)return;
   await rpc('offer',{session:own,sdp:peer.localDescription.sdp});
@@ -27,13 +27,13 @@ function handleError(e){if(e.status===403){stop();status('Pairing link invalid o
 async function start(){
  if(desired)return;if(!id||!key){status('Scan a camera QR code in Liturgia Stream.');return;}
  if(!navigator.mediaDevices?.getUserMedia){status('Camera access requires trusted HTTPS.');return;}
- desired=true;attempts=0;$('start').disabled=true;$('stop').disabled=false;$('facing').disabled=$('quality').disabled=true;const g=++generation;
- try{const h=Number($('quality').value),media=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:$('facing').value},height:{ideal:h},width:{ideal:Math.round(h*16/9)},frameRate:{ideal:30,max:30}}});
+ desired=true;attempts=0;$('start').disabled=true;$('stop').disabled=false;$('facing').disabled=$('quality').disabled=$('microphone').disabled=true;const g=++generation;
+ try{const h=Number($('quality').value),media=await navigator.mediaDevices.getUserMedia({audio:$('microphone').checked?{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:1}}:false,video:{facingMode:{ideal:$('facing').value},height:{ideal:h},width:{ideal:Math.round(h*16/9)},frameRate:{ideal:30,max:30}}});
  if(!desired||g!==generation){media.getTracks().forEach(t=>t.stop());return;}
- stream=media;$('preview').srcObject=stream;for(const t of stream.getVideoTracks())t.onended=()=>{stop();status('Camera stopped. Tap Connect to resume.');};
+ stream=media;$('preview').srcObject=new MediaStream(stream.getVideoTracks());for(const t of stream.getVideoTracks())t.onended=()=>{stop();status('Camera stopped. Tap Connect to resume.');};
  try{const lock=await navigator.wakeLock?.request('screen');if(!desired){await lock?.release();return;}wakeLock=lock;}catch{}if(!desired)return;status('Connecting…');void connect();
  }catch(e){if(g===generation){stop();status(e.message);}}
 }
-function stop(){desired=false;generation++;clearTimeout(retry);void closePeer();stream?.getTracks().forEach(t=>t.stop());stream=null;$('preview').srcObject=null;wakeLock?.release().catch(()=>{});wakeLock=null;$('start').disabled=false;$('stop').disabled=true;$('facing').disabled=$('quality').disabled=false;status('Disconnected. The camera slot is saved in Stream.');}
-$('start').onclick=start;$('stop').onclick=stop;window.addEventListener('pagehide',stop);document.addEventListener('visibilitychange',async()=>{if(desired&&document.visibilityState==='visible'){try{wakeLock=await navigator.wakeLock?.request('screen');}catch{}}});
+function stop(){desired=false;generation++;clearTimeout(retry);void closePeer();stream?.getTracks().forEach(t=>t.stop());stream=null;$('preview').srcObject=null;wakeLock?.release().catch(()=>{});wakeLock=null;$('start').disabled=false;$('stop').disabled=true;$('facing').disabled=$('quality').disabled=$('microphone').disabled=false;status('Disconnected. The camera slot is saved in Stream.');}
+$('microphone').checked=false;$('start').onclick=start;$('stop').onclick=stop;window.addEventListener('pagehide',stop);document.addEventListener('visibilitychange',async()=>{if(desired&&document.visibilityState==='visible'){try{wakeLock=await navigator.wakeLock?.request('screen');}catch{}}});
 if(id&&key)rpc('info').then(v=>{$('slot').textContent='Camera '+v.number+' · '+v.name;status(v.busy?'Camera already in use.':'Ready to connect.');}).catch(e=>status(e.message+' — open Stream and tap Connect to retry.'));
