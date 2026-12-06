@@ -37,8 +37,9 @@ function getEncoderInfo() {
       configuredPath: process.env.LITURGIA_FFMPEG_PATH,
       resourcesPath: process.resourcesPath,
       appPath: __dirname,
-      chocolateyRoot: process.env.ChocolateyInstall || 'C:\\ProgramData\\chocolatey'
-    }), undefined, true);
+      chocolateyRoot: process.env.ChocolateyInstall || 'C:\\ProgramData\\chocolatey',
+      localAppData: process.env.LOCALAPPDATA
+    }), undefined, true).then(info=>{if(!info.available)encoderProbe=null;return info;},error=>{encoderProbe=null;throw error;});
   }
   return encoderProbe;
 }
