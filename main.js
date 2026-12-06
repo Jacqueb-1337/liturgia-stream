@@ -148,7 +148,6 @@ function requestWorshipDisplayProfiles(key,method='GET',id=null,body=null) {
 }
 
 function startDiscovery() {
-  wirelessServer?.stop();
   if (browser) browser.stop();
   if (bonjour) bonjour.destroy();
   discovered.clear();
@@ -216,6 +215,7 @@ app.whenReady().then(() => {
   wirelessIpc('status',()=>wirelessServer.status());
   wirelessIpc('start',()=>wirelessServer.start());
   wirelessIpc('configure',arg=>wirelessServer.configure(arg));
+  wirelessIpc('export-root',()=>wirelessServer.exportRoot());
   wirelessIpc('slots',arg=>wirelessServer.setSlots(arg));
   wirelessIpc('send',arg=>wirelessServer.signal(arg));
   wirelessIpc('qr',url=>{if(typeof url!=='string'||url.length>1024||!url.startsWith(wirelessServer.status().url+'/#')||!wirelessServer.status().url)throw Error('Invalid pairing URL');const qr=require('qrcode-generator')(0,'M');qr.addData(url);qr.make();return qr.createDataURL(5,20);});
@@ -451,6 +451,7 @@ app.on('before-quit', (event) => {
     });
     return;
   }
+  wirelessServer?.stop();
   if (browser) browser.stop();
   if (bonjour) bonjour.destroy();
 });
