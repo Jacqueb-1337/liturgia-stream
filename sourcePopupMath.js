@@ -16,7 +16,7 @@
   const m=Math.max(a.w,a.h)*.125+36;
   const dx=c.w>2*m?clamp(mix(a.x,c.x,.25),c.x-c.w/2+m,c.x+c.w/2-m):c.x;
   const yy=c.h>2*m?clamp(mix(a.y,c.y,.25),c.y-c.h/2+m,c.y+c.h/2-m):c.y;
-  const drop=rect(mix(a.x,dx,p),mix(a.y,yy,p),a.w*mix(1,.25,p),a.h*mix(1,.25,p));
+  const drop=rect(mix(a.x,dx,p),mix(a.y,yy,p),a.w*mix(1,.25,p),a.h*mix(1,.25,p));if(Number.isFinite(a.radius))drop.radius=mix(a.radius,shortest(drop)/2,q);
   return {box,corner,drop,blend:28,reveal:q,blur:Math.hypot(4*(1-q),1.9*pulse(t,.069,2.1)),glyph:1-Math.min(1,q/.25),glyphBlur:4*Math.min(1,q/.25),contentScale:box.w/c.w};
  }
  function settled(a,c){return {box:c,corner:24,drop:rect(mix(a.x,c.x,.25),mix(a.y,c.y,.25),a.w*.25,a.h*.25),blend:0,reveal:1,blur:0,glyph:0,glyphBlur:0,contentScale:1};}
@@ -27,6 +27,7 @@
   const s=mix(1,.41*shortest(a)/Math.max(f.w,f.h),p);
   const box=rect(mix(f.x,a.x,p),mix(f.y,a.y,p)+dip,f.w*s+Math.max(0,a.w-a.h)*q,mix(f.h,f.w,p)*s+Math.max(0,a.h-a.w)*q);
   const corner=Math.max(0,mix(start.corner,f.w/2,p)*s),drop=rect(mix(b.x,a.x,p),mix(b.y,a.y,p)-lift,mix(b.w,a.w,p),mix(b.h,a.h,p));
+  if(Number.isFinite(a.radius))drop.radius=mix(Number.isFinite(b.radius)?b.radius:shortest(b)/2,a.radius,q);
   const reveal=start.reveal*(1-easeOut(t/.1));
   return {box,corner,drop,blend:28*Math.min(1,t/.05)*(1-easeBoth((t/.5-.6)/.3)),reveal,blur:8*(1-reveal),glyph:mix(.2,1,bezier(clamp(t/.47),.25,.1,.25,1)),glyphBlur:0,contentScale:Math.min(box.w/c.w,box.h/c.h)};
  }
@@ -35,7 +36,7 @@
  const polygon=pts=>pts.length?'M'+pts.map(p=>p.map(n=>n.toFixed(2)).join(' ')).join('L')+'Z':'';
  function outline(a,r,b,k){
   const round=(a,r)=>{r=clamp(r,0,shortest(a)/2);const l=a.x-a.w/2,t=a.y-a.h/2,h=a.h,w=a.w,pts=[];for(let i=0;i<4;i++){const cx=i===0||i===3?l+w-r:l+r,cy=i<2?t+h-r:t+r;for(let j=0;j<=16;j++){const theta=(i*90+j*90/16)*Math.PI/180;pts.push([cx+r*Math.cos(theta),cy+r*Math.sin(theta)]);}}return polygon(pts);};
-  const rb=shortest(b)/2,depth=Math.max(...[-1,1].flatMap(i=>[-1,1].map(j=>sdf(a,r,b.x+i*b.w/2,b.y+j*b.h/2))));
+  const rb=Number.isFinite(b.radius)?b.radius:shortest(b)/2,depth=Math.max(...[-1,1].flatMap(i=>[-1,1].map(j=>sdf(a,r,b.x+i*b.w/2,b.y+j*b.h/2))));
   if(depth<=-k)return round(a,r);
   if(k<=0)return round(a,r)+round(b,rb);
   const pts=[],limit=Math.max(a.w,a.h)+Math.max(b.w,b.h)/2+k;
