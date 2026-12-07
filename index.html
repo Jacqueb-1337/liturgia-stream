@@ -197,11 +197,24 @@
         <div class="inline-fields"><div><label for="rendering-gpu">Stream interface &amp; preview GPU (Windows)</label><select id="rendering-gpu"><option value="system">Windows default</option><option value="integrated">Power saving · integrated GPU</option><option value="dedicated">High performance · dedicated GPU</option></select></div></div>
         <p class="helper">Windows controls the interface GPU separately from FFmpeg. GPU rendering preference applies to the installed app after restart; the npm development build does not change shared Electron settings.</p>
         <details class="encoder-details"><summary>Advanced encoder details</summary><p id="encoder-info" class="helper">Checking FFmpeg encoders…</p></details>
-        <button class="button primary" id="save-quality">Save shared quality</button>
+        <button class="button primary" id="save-quality">Save shared quality</button> <button type="button" class="button secondary" id="open-benchmark"><i class="fa-solid fa-gauge-high"></i> Automatic benchmark</button>
         <button class="button secondary apply-live-settings" id="apply-live-settings" hidden>Apply quality to active stream (reconnect)</button>
       </div>
     </section>
   </main><section id="performance-panel" class="card" hidden aria-label="Performance diagnostics"><div class="performance-heading"><strong>Performance diagnostics</strong><button id="performance-close" class="button secondary">Close</button></div><div id="performance-values" role="status"></div><button class="button secondary" id="performance-export">Export report</button><p id="performance-message" class="helper"></p></section><div id="audio-mixer-dock"><section id="audio-mixer-panel" class="card" hidden><div class="dock-heading"><span>AUDIO MIXER</span></div><div id="audio-mixer-channels"></div></section><button class="button secondary" id="audio-mixer-toggle" aria-expanded="false"><i class="fa-solid fa-sliders"></i> Audio mixer</button></div>
+  <dialog id="benchmark-dialog" class="wireless-camera-dialog benchmark-dialog" aria-labelledby="benchmark-heading">
+<div class="wireless-dialog-header"><span class="wireless-dialog-emblem"><i class="fa-solid fa-gauge-high"></i></span><h2 id="benchmark-heading">Automatic stream benchmark</h2></div>
+<p>Test the current program scene, audio effects, encoder and simulated publishers. No program video or audio is uploaded or broadcast.</p>
+<div class="benchmark-preferences">
+<label>CPU preference<select id="benchmark-cpu"><option value="low">Low usage</option><option value="balanced" selected>Balanced</option><option value="high">Allow higher usage</option></select></label>
+<label>RAM preference<select id="benchmark-ram"><option value="low">Low usage</option><option value="balanced" selected>Balanced</option><option value="high">Allow higher usage</option></select></label>
+<label>Internet quality<select id="benchmark-network"><option value="low">Slow or unstable</option><option value="medium" selected>Medium</option><option value="high">Fast and stable</option></select></label>
+<label>Video quality<select id="benchmark-quality"><option value="stability">Prioritize stability</option><option value="balanced" selected>Balanced</option><option value="quality">Prioritize quality</option></select></label>
+<label>Known upload speed (Mbps, optional)<input id="benchmark-mbps" type="number" min="0.1" max="10000" step=".1" placeholder="Automatic estimate"></label>
+</div><label class="benchmark-check"><input id="benchmark-multi" type="checkbox" checked> Simulate all saved outgoing feeds</label>
+<label class="benchmark-check"><input id="benchmark-upload" type="checkbox" checked> Measure upload to Liturgia WebEU (up to 30 MB of synthetic data)</label>
+<progress id="benchmark-progress" max="100" value="0"></progress><p id="benchmark-status" role="status"></p><div id="benchmark-results" role="log"></div>
+<div class="wireless-dialog-actions"><button type="button" id="benchmark-cancel" class="button secondary">Close</button><button type="button" id="benchmark-start" class="button primary">Run benchmark</button><button type="button" id="benchmark-apply" class="button primary" hidden>Apply settings</button></div></dialog>
   <dialog id="offline-program-dialog" class="program-layer-dialog" aria-labelledby="offline-program-title">
     <header class="program-dialog-head"><h2 id="offline-program-title">Disconnected Worship source</h2><button class="button secondary" id="offline-program-close">×</button></header>
     <label for="offline-program-mode">When Liturgia Worship disconnects</label>
@@ -269,6 +282,6 @@
   <div id="program-receivers" aria-hidden="true"></div>
   <script src="snapLayout.js"></script>
   <script src="sourceStyleEditor.js"></script>
-  <script src="node_modules/animejs/dist/bundles/anime.umd.min.js"></script><script src="operatorMotion.js"></script><script src="diagnosticHealth.js"></script><script src="audioPluginBridge.js"></script><script src="audioEffects.js"></script><script src="effectChain.js"></script><script src="sourcePopupMath.js"></script><script src="sourceAddMenu.js"></script><script src="sceneInterfaceMotion.js"></script><script src="programPip.js"></script><script src="programReveal.js"></script><script src="wirelessAudioSlots.js"></script><script src="renderer.js"></script><script src="eqVisual.js"></script><script src="eqAudition.js"></script><script src="effectRackUi.js"></script><script src="wirelessCameraUi.js"></script><script src="deviceCards.js"></script>
+  <script src="node_modules/animejs/dist/bundles/anime.umd.min.js"></script><script src="operatorMotion.js"></script><script src="diagnosticHealth.js"></script><script src="audioPluginBridge.js"></script><script src="audioEffects.js"></script><script src="effectChain.js"></script><script src="sourcePopupMath.js"></script><script src="sourceAddMenu.js"></script><script src="sceneInterfaceMotion.js"></script><script src="programPip.js"></script><script src="programReveal.js"></script><script src="wirelessAudioSlots.js"></script><script src="renderer.js"></script><script src="eqVisual.js"></script><script src="eqAudition.js"></script><script src="effectRackUi.js"></script><script src="wirelessCameraUi.js"></script><script src="deviceCards.js"></script><script src="streamBenchmarkPlan.js"></script><script src="streamBenchmarkUi.js"></script>
 </body>
 </html>
