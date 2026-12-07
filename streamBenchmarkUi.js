@@ -14,7 +14,7 @@ async function trial(profile,feeds,seconds,scene){
   canvas=document.createElement('canvas');canvas.width=profile.width;canvas.height=profile.height;
   const ctx=canvas.getContext('2d');video=canvas.captureStream(0);const track=video.getVideoTracks()[0];
   releaseOfflineMixer();context=new AudioContext({sampleRate:48000});outputAudioContext=context;await context.resume();check();
-  dest=context.createMediaStreamDestination();await connectMixer(dest);check();
+  dest=context.createMediaStreamDestination();await connectMixer(dest,{monitor:false});check();
   silent=context.createConstantSource();const gain=context.createGain();gain.gain.value=0;silent.connect(gain).connect(dest);silent.start();
   // Actual selected scene and configured audio effect graph. No real
   // destination credentials are ever accessed by the benchmark session.
@@ -51,7 +51,7 @@ async function trial(profile,feeds,seconds,scene){
 function show(){if(running||outputActive){destinationStatus.textContent='Stop all outputs before benchmarking.';return;}recommended=null;apply.hidden=true;report.replaceChildren();progress.value=0;message.textContent='Ready. Tests your configured program locally; never broadcasts it.';window.streamMotion.openDialog(dialog);}
 $('open-benchmark').onclick=show;
 cancel.onclick=()=>{if(running){cancelled=true;cancel.disabled=true;message.textContent='Stopping benchmark…';void api.benchmarkFinish().catch(()=>{});}else window.streamMotion.closeDialog(dialog);};
-dialog.addEventListener('cancel',e=>{e.preventDefault();cancel.click();});
+document.addEventListener('cancel',e=>{if(e.target===dialog&&running){e.preventDefault();e.stopImmediatePropagation();cancel.click();}},true);
 start.onclick=async()=>{
  if(running||outputActive)return;running=true;cancelled=false;recommended=null;apply.hidden=true;start.disabled=true;cancel.disabled=false;cancel.textContent='Cancel';report.replaceChildren();progress.value=0;
  let began=false;
@@ -70,7 +70,7 @@ start.onclick=async()=>{
    else log('Upload measurement unavailable: '+measured.error+'. Using '+(uploadMbps?'entered bandwidth':'connection-quality estimate')+'.');
   }
   const networkBudget=plan.budget({uploadMbps,network:prefs.network,feeds});log(feeds+' independent publisher(s) · '+(uploadMbps?'Measured or entered':'Estimated')+' bandwidth budget '+networkBudget.videoKbps+' kbps per feed.');
-  const profiles=plan.candidates({output:config.output,encoders:runtime.supported.map(e=>e.id),networkBudget,...prefs});
+  const profiles=plan.candidates({output:config.output,encoders:(runtime.gpuOptions||[]).map(e=>e.id),networkBudget,...prefs});
   if(!profiles.length)throw Error('No available encoder or insufficient bandwidth for the minimum quality.');
   const passes=[];
   for(let i=0;i<profiles.length;i++){
