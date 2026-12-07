@@ -39,6 +39,9 @@ async function until(fn,label){const end=Date.now()+15000;while(Date.now()<end){
  if(dimensions.width!==38||dimensions.height!==22||dimensions.thumb!=='16px')throw Error('Bad mixer switch dimensions '+JSON.stringify(dimensions));
  await rx("document.querySelector('#audio-mixer-channels .mixer-channel:not(:first-child) .mixer-monitor-switch').click()");
  await until(()=>rx("audioInputs()[0].monitor&&window.__monitorSinks.includes('smoke-headphones')"),'input monitor routing');
+ const capture=await rx("mixInputs.get(audioInputs()[0].id).stream.getAudioTracks()[0].getSettings()");
+ for(const key of ['echoCancellation','noiseSuppression','autoGainControl'])if(capture[key]!==false)throw Error('Raw capture constraint not applied: '+key+' '+JSON.stringify(capture));
+ console.log('PASS raw microphone capture constraints');
  await rx("setMixerOpen(false,true)");
  await until(()=>rx("!mixerOpen&&!!offlineMixContext&&!!mixMonitor"),'monitor persists with mixer closed');
  await rx("setOutputMonitor('smoke-headphones',false)");

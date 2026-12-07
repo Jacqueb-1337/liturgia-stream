@@ -2,7 +2,7 @@
 'use strict';
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const selectors={scene:'#custom-scene-editor .editor-toolbar,#custom-scene-editor .editor-preview-panel,#custom-scene-editor .editor-panel,#page-live .preview-card',properties:'#custom-scene-editor .editor-panel',source:'#custom-scene-editor .editor-panel'};
-selectors.tabs=".page .page-heading,.page .card,.page .device-card,.page .scene-dock,.page .editor-toolbar,.page .editor-preview-panel,.page .editor-panel,.page .destination-tile,.page .destination-add,.page #destination-status,.page #restream-setup-health";
+selectors.tabs=".page .page-heading,.page .card,.page .device-card,.page .scene-dock,.page .editor-toolbar,.page .editor-preview-panel,.page .editor-panel,.page .destination-tile,.page .destination-add,.page #destination-status,.page #restream-setup-health,.page .audio-device-notice";
 let job=null;
 const cards=scope=>{const nodes=[...document.querySelectorAll(selectors[scope]||selectors.scene)];return nodes.filter(e=>!nodes.some(parent=>parent!==e&&parent.contains(e)));};
 const visible=e=>e.getClientRects().length&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0;

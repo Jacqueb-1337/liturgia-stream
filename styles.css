@@ -1409,3 +1409,29 @@ dialog.benchmark-dialog[open]{display:grid}
 .output-monitor-row{display:flex;align-items:center;gap:8px;margin-right:auto;color:var(--muted);font-size:12px}
 .output-monitor-row .output-monitor-switch{position:relative;flex:0 0 38px;width:38px;min-width:38px;max-width:38px;height:22px;min-height:22px;max-height:22px;box-sizing:border-box;padding:3px;border-radius:12px;gap:0;justify-content:flex-start}
 .output-monitor-row .output-monitor-switch::after{position:absolute;left:3px;top:3px;flex:none;width:16px;height:16px}
+
+/* Shared compact device cards, sized for responsive desktop grids. */
+#page-video .audio-page-heading h1{margin:0}
+#page-video .audio-page-heading .source-add-trigger{margin:0;flex:none}
+#page-video .audio-device-notice{margin:0 10px 7px;flex:none;font-size:12px}
+#page-video .audio-device-notice:empty{display:none}
+#page-video .device-grid,#page-audio .device-grid{flex:1;grid-template-columns:repeat(auto-fill,minmax(min(100%,235px),1fr));gap:10px;align-content:start}
+#page-video .device-channel,#page-audio .device-channel:not(.device-expanded){height:235px;min-height:0;padding:12px}
+.device-channel .device-card-body{gap:8px;padding-right:0}
+.device-channel:has(.device-edit) .device-card-title{padding-right:34px}
+.device-channel .device-card-title{font-size:14px;gap:8px}
+.device-channel .device-card-title i{font-size:20px}
+.device-channel .device-fx-summary strong{font-size:15px}
+.device-channel .device-card-actions{flex-wrap:wrap;gap:5px}
+.video-channel .device-video-preview{width:100%;max-height:76px;object-fit:contain;border-radius:6px}
+.morph-select{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left}
+#restream-title-target[hidden]{display:none!important}
+/* Keep native select state for forms, expose only the morphing control. */
+select.morph-select-native{display:none!important}
+button.morph-select{min-width:0;min-height:36px;padding:8px 11px;border-radius:9px;box-sizing:border-box;font:inherit}
+button.morph-select[hidden]{display:none!important}
+.morph-select span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.morph-select i{flex:none;font-size:11px;color:var(--muted)}
+.morph-select:disabled{opacity:.5;cursor:default}
+.benchmark-dialog .morph-select{width:auto;min-width:112px;max-width:65%}
+.wse-field .morph-select{max-width:100%;min-height:30px}

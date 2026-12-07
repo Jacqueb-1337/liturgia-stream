@@ -1263,26 +1263,9 @@ async function refreshVideoDevices() {
   window.wirelessCameras?.addOptions(select);
   if ([...select.options].some(o=>o.value===previous)) select.value = previous;renderMediaDeviceLists();renderLayerCameraDevice(selectedLayer());
   const wirelessCount=selectedDevices.wirelessCameras?.length||0;
-  document.getElementById('video-message').textContent = wirelessCount ? cameras.length+' local / '+wirelessCount+' wireless camera(s)' : cameras.length
-    ? `${cameras.length} camera ${cameras.length === 1 ? 'device' : 'devices'} found.`
+  document.getElementById('video-message').textContent = (wirelessCount || cameras.length) ? ''
     : 'No camera found. Connect a webcam or capture card, then refresh.';
 }
-document.getElementById('refresh-video').addEventListener('click', refreshVideoDevices);
-document.getElementById('enable-video').addEventListener('click', async () => {
-  try {
-    if(outputActive){document.getElementById('video-message').textContent='Stop streaming before testing a camera.';return;}
-    cameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-    await refreshVideoDevices();
-    const video = document.getElementById('camera-preview');
-    video.srcObject = cameraStream;
-    sceneCameraPreview.srcObject = cameraStream;
-    applyScene();
-    video.hidden = false;
-    document.getElementById('video-message').textContent = 'Camera preview is active. Add a camera using the plus button.';
-  } catch (error) {
-    document.getElementById('video-message').textContent = `Camera access failed: ${error.message}`;
-  }
-});
 let audioStream = null;
 let testedAudioDeviceId = null;
 let audioMeterOwnsStream = true;
@@ -1307,7 +1290,7 @@ async function resetMicrophoneMeter() {
 async function startMicrophoneMeter(deviceId) {
   await resetMicrophoneMeter();
   if(window.wirelessCameras?.isAudio(deviceId)){audioStream=window.wirelessCameras.audio(deviceId);if(!audioStream)throw Error('Phone microphone is offline or not enabled.');audioMeterOwnsStream=false;}else audioStream = await navigator.mediaDevices.getUserMedia({
-    audio: deviceId ? { deviceId: { exact: deviceId } } : true,
+    audio: { ...(deviceId ? {deviceId:{exact:deviceId}} : {}), echoCancellation:false, noiseSuppression:false, autoGainControl:false },
     video: false
   });
   testedAudioDeviceId=deviceId||audioStream.getAudioTracks()[0]?.getSettings().deviceId;
@@ -2553,11 +2536,14 @@ function renderRestreamChat(){
  const ch=restreamHealth.channels.find(c=>c.id===m.channelId);head.textContent=m.author+(ch?' | '+restreamChannelLabel(ch):'');body.textContent=m.text;btn.className='button secondary';btn.textContent='Show on air';btn.onclick=async()=>{if(await confirmAction('Display this comment on the broadcast?','Show comment'))restreamComment={author:m.author,text:m.text};};row.dataset.id=String(m.id);row.append(head,body,btn);desired.push(row);}window.streamMotion.syncList(list,desired);
  if(atBottom)list.scrollTop=list.scrollHeight;
 }
+const titleTarget=rsEl('restream-title-target'),titlePicker=rsEl('restream-title-picker');
+function reflectTitlePicker(){titlePicker.querySelector('span').textContent=titleTarget.selectedOptions[0]?.textContent||'All enabled destinations';}
+window.createSourceAddMenu(titlePicker,id=>{titleTarget.value=id;reflectTitlePicker();titleTarget.dispatchEvent(new Event('change',{bubbles:true}));},{id:'restream-title-target-menu',label:'Stream title destination',matchAnchor:true,options:()=>[...titleTarget.options].map(o=>[o.value,o.text,o.value==='all'?'globe':'tower-broadcast']),width:300});
 function syncRestreamTitleTargets(){
  const el=rsEl('restream-title-target'),value=el.value,c=restreamHealth.channels;
  const key=JSON.stringify(c.map(x=>[x.id,restreamChannelLabel(x),x.active]));
  if(el.dataset.key===key)return;el.dataset.key=key;el.replaceChildren(new Option('All enabled destinations','all'));
- for(const x of c)el.add(new Option(restreamChannelLabel(x),x.id));if([...el.options].some(o=>o.value===value))el.value=value;
+ for(const x of c)el.add(new Option(restreamChannelLabel(x),x.id));if([...el.options].some(o=>o.value===value))el.value=value;reflectTitlePicker();
 }
 rsEl('restream-title-save').onclick=async()=>{
  const title=rsEl('restream-title').value.trim(),desc=rsEl('restream-description').value,selected=rsEl('restream-title-target').value;
@@ -2814,7 +2800,7 @@ function wirelessAudioChanged(id){
 async function resolveAudioInputStream(id){
  if(window.wirelessCameras?.isAudio(id)){const stream=window.wirelessCameras.audio(id);return stream?{stream,shared:true}:null;}
  const track=audioStream?.getAudioTracks()[0],shared=audioMeterOwnsStream&&track?.readyState==='live'&&(track.getSettings().deviceId===id||testedAudioDeviceId===id);
- return {stream:shared?audioStream:await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:id}},video:false}),shared:!!shared};
+ return {stream:shared?audioStream:await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:id},echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false}),shared:!!shared};
 }
 async function removeAudioInput(id){
  if(window.streamWirelessAudioSlots.isAudio(id)){document.getElementById('audio-message').textContent='This microphone belongs to a saved wireless camera. Mute it, or remove its camera to delete it.';return;}

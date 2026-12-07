@@ -1,0 +1,41 @@
+'use strict';
+const {app,BrowserWindow}=require('electron'),fs=require('fs/promises'),os=require('os'),path=require('path'),assert=require('node:assert/strict');
+app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(fn,label){const end=Date.now()+15000;while(Date.now()<end){if(await fn())return;await wait(100);}throw Error('Timed out: '+label);}
+(async()=>{
+ app.setPath('userData',await fs.mkdtemp(path.join(os.tmpdir(),'liturgia-morph-')));
+ require('../main');await app.whenReady();let w;
+ await until(()=>w=BrowserWindow.getAllWindows().find(x=>x.webContents.getURL().endsWith('index.html')),'main window');
+ const rx=s=>w.webContents.executeJavaScript(s,true);
+ await until(()=>rx("!!window.deviceCards && !!document.querySelector('#output-preset + .morph-select')"),'morph controls');
+ w.setSize(1920,1080);await wait(600);
+ await rx("document.querySelector('[data-page=stream]').click()");await wait(600);
+ assert.equal(await rx("getComputedStyle(document.querySelector('#output-preset')).display"),'none');
+ await rx("document.querySelector('#output-preset + button').click()");
+ await until(()=>rx("!!document.querySelector('.source-add-menu:not([hidden]) [data-source-type]')"),'quality menu');
+ await wait(600);await rx("document.querySelector('.source-add-menu:not([hidden]) [data-source-type=\"1\"]').click()");
+ await until(()=>rx("document.querySelector('#output-preset').selectedIndex===1"),'quality selection');
+ assert.equal(await rx("document.querySelector('#output-preset + button span').textContent"),'720p30');
+ console.log('PASS quality morph selection');
+ await rx("document.querySelector('#output-preset').value='1080p60'");
+ assert.equal(await rx("document.querySelector('#output-preset + button span').textContent"),'1080p60');
+ await rx("document.querySelector('#benchmark-dialog').showModal()");await wait(300);
+ await rx("document.querySelector('#benchmark-cpu + button').click()");await wait(700);
+ const hit=await rx("(()=>{const m=document.querySelector('#benchmark-dialog .source-add-menu:not([hidden])'),b=m?.querySelector('[data-source-type=\"0\"]');if(!b)return false;const r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})()");
+ assert.equal(hit,true,'modal menu receives hit testing');
+ await rx("document.querySelector('#benchmark-dialog .source-add-menu:not([hidden]) [data-source-type=\"0\"]').click()");
+ await until(()=>rx("document.querySelector('#benchmark-cpu').value==='low'"),'modal selection');
+ await rx("document.querySelector('#benchmark-dialog').close()");
+ for(const page of ['audio','video']){await rx("document.querySelector('[data-page="+page+"]').click()");await wait(500);const size=await rx("(()=>{const grid=document.querySelector('#page-"+page+" .device-grid');return {columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,width:grid.clientWidth};})()");assert.ok(size.columns>=5,JSON.stringify(size));console.log('PASS '+page+' grid '+JSON.stringify(size));}
+ console.log('PASS modal morph selection');
+ await rx("document.querySelector('[data-page=live]').click();document.querySelector('#restream-insights').hidden=false;document.querySelector('.restream-title-editor').open=true;restreamHealth={channels:[{id:'smoke-fb',displayName:'Facebook Page',platform:'Facebook',active:true}]};syncRestreamTitleTargets()");await wait(500);
+ await rx("document.querySelector('#restream-title-picker').click()");await wait(600);
+ await rx("document.querySelector('#restream-title-target-menu [data-source-type=smoke-fb]').click()");
+ await until(()=>rx("document.querySelector('#restream-title-target').value==='smoke-fb'"),'stream title destination');
+ console.log('PASS stream title morph selection');
+ const visible=await rx("Array.from(document.querySelectorAll('select')).filter(s=>s.getClientRects().length&&!s.closest('[hidden]')).map(s=>s.id)");
+ assert.deepEqual(visible,[]);
+ app.exit(0);
+})().catch(e=>{console.error(e);app.exit(1);});

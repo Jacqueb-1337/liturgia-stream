@@ -121,6 +121,5 @@
  async function remove(id){const old=structuredClone(selectedDevices);selectedDevices.wirelessCameras=slots().filter(s=>s.id!==id);selectedDevices.cameraIds=cameraIds().filter(x=>x!==id);reconcileWirelessAudioSlots();if(selectedDevices.cameraId===id)selectedDevices.cameraId=selectedDevices.cameraIds[0]||'';if(!await saveDeviceSelections()){selectedDevices=old;throw Error('Could not save removal.');}close(id);wirelessAudioChanged(audioId(id));await sync();await refreshVideoDevices();await refreshAudioDevices();}
  async function rotate(id){if(!await confirmAction('Revoke the current QR code and bookmarked link?','Revoke link'))return;const s=find(id);if(!s)return;const old=s.token;s.token=token();if(!await saveDeviceSelections()){s.token=old;return;}close(id);await sync();await pair(id);}
  window.wirelessCameras={is,find,label,state,video,addOptions,isAudio,audioId,audioLabel,audio,audioState,addAudioOptions,initialize,edit,pair,remove,rotate,configure};
- $('wireless-camera-setup').onclick=()=>void configure().catch(e=>message(e.message));
  window.addEventListener('beforeunload',()=>{for(const p of peers.values())p.pc.close();});
 })();
