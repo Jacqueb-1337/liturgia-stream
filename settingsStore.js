@@ -31,7 +31,16 @@ function standardLayer(id, type, name, transparent = false) {
 
 function configuredScenes(stored) {
   const scenes = Array.isArray(stored.scenes) ? stored.scenes : DEFAULT_CONFIG.scenes;
-  if (scenes.some(s => s.id === 'camera-program' && s.custom)) return scenes;
+  const withDefaultWidgets = list => list.map(scene => {
+    if (!['camera','camera-program','program'].includes(scene.id)||!scene.custom||!Array.isArray(scene.layers)||scene.layers.some(l=>l.type==='widgets')) return scene;
+    // Upgrade only the exact stock layer IDs; preserve edited/custom layouts.
+    const stock=scene.id==='camera-program'?[['builtin-cp-camera','builtin-cp-program'],['builtin-camera-program-camera','builtin-camera-program-program']]:[['builtin-'+scene.id+'-'+(scene.id==='camera'?'camera':'program')]];
+    if(!stock.some(ids=>ids.length===scene.layers.length&&ids.every((id,i)=>scene.layers[i].id===id)))return scene;
+    const full=scene.layers[0],layer=standardLayer('builtin-'+scene.id+'-widgets','widgets','Worship Widgets',true);
+    if(full.x===0&&full.y===0&&full.width>0&&full.height>0){layer.width=full.width;layer.height=full.height;}
+    return {...scene,layers:[...scene.layers,layer]};
+  });
+  if (scenes.some(s => s.id === 'camera-program' && s.custom)) return withDefaultWidgets(scenes);
   const custom = scenes.find(s => s.custom && s.name === 'Custom Scene 1' &&
     s.layers?.some(layer => layer.type === 'camera') && s.layers?.some(layer => layer.type === 'program'));
   const cameraProgram = {
@@ -44,7 +53,7 @@ function configuredScenes(stored) {
       standardLayer('builtin-cp-program', 'program', 'Liturgia Program', true)
     ]
   };
-  return scenes.map(scene => scene.id === 'camera-program' ? cameraProgram : scene);
+  return withDefaultWidgets(scenes.map(scene => scene.id === 'camera-program' ? cameraProgram : scene));
 }
 
 function normalizeDeviceConfig(d={}){
