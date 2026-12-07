@@ -2825,12 +2825,24 @@ async function removeAudioInput(id){
 var mixMaster,mixInputs,mixGeneration,mixProtection,mixMasterRack,offlineMixContext,mixMonitor;
 var monitorDevices=[];
 function monitorIds(){return selectedDevices.monitorOutputIds||[];}
+async function addMonitorOutput(id){
+ if(!id||!monitorDevices.some(d=>d.deviceId===id)||monitorIds().includes(id))return;
+ if(monitorIds().length>=8){document.getElementById('monitor-output-status').textContent='Maximum eight monitor outputs.';return;}
+ selectedDevices.monitorOutputIds=[...monitorIds(),id];renderMonitorOutputs();syncMonitoring();await saveDeviceSelections();
+}
+async function removeMonitorOutput(id){
+ selectedDevices.monitorOutputIds=monitorIds().filter(x=>x!==id);renderMonitorOutputs();syncMonitoring();await saveDeviceSelections();
+}
 function renderMonitorOutputs(devices=monitorDevices){
  monitorDevices=devices;const list=document.getElementById('monitor-output-list');if(!list)return;
- const selected=new Set(monitorIds()),available=new Map(devices.filter(d=>d.deviceId).map((d,i)=>[d.deviceId,d.label||'Audio output '+(i+1)]));
- for(const id of selected)if(!available.has(id))available.set(id,'Disconnected output');
- list.replaceChildren();for(const [id,label]of available){const row=document.createElement('label');row.className='monitor-output-option';const name=document.createElement('span');name.textContent=label;const toggle=document.createElement('input');toggle.type='checkbox';toggle.checked=selected.has(id);toggle.setAttribute('aria-label','Monitor through '+label);toggle.onchange=()=>{const next=new Set(monitorIds());if(toggle.checked){if(next.size>=8){toggle.checked=false;return;}next.add(id);}else next.delete(id);selectedDevices.monitorOutputIds=[...next];syncMonitoring();void saveDeviceSelections();};row.append(name,toggle);list.append(row);}
- document.getElementById('monitor-output-status').textContent=!available.size?'No outputs found. Refresh devices after granting microphone access.':'Use headphones to prevent microphone feedback. Master monitoring takes precedence over individual channels.';
+ const selected=monitorIds(),available=new Map(devices.filter(d=>d.deviceId).map((d,i)=>[d.deviceId,d.label||'Audio output '+(i+1)]));
+ list.replaceChildren();
+ for(const id of selected){
+  const row=document.createElement('div');row.className='monitor-output-option';row.dataset.id=id;
+  const glyph=document.createElement('i');glyph.className='fa-solid fa-headphones';glyph.setAttribute('aria-hidden','true');
+  const name=document.createElement('span');name.textContent=available.get(id)||'Disconnected output';const remove=document.createElement('button');remove.type='button';remove.className='button secondary monitor-remove';remove.setAttribute('aria-label','Remove monitor output '+name.textContent);remove.title='Remove monitor output';remove.innerHTML='<i class="fa-solid fa-trash-can" aria-hidden="true"></i>';remove.onclick=()=>void removeMonitorOutput(id);row.append(glyph,name,remove);list.append(row);
+ }
+ document.getElementById('monitor-output-status').textContent=!selected.length?'Use the + button to add headphones or speakers as monitor outputs.':'Use headphones to prevent microphone feedback. Master monitoring takes precedence over individual channels.';
 }
 function syncMonitoring(){if(!mixMonitor)return;mixMonitor.setTaps(window.streamAudioMonitor.selectedTaps({...selectedDevices,audioInputs:audioInputs()},mixInputs,mixProtection?.meter.node));void mixMonitor.setOutputs(monitorIds());}
 const mixPending=new Map(),mixRetryAt=new Map();
