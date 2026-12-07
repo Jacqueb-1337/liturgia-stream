@@ -22,12 +22,12 @@ window.createSourceAddMenu=(anchor,pick,config={})=>{
   const r=anchor.getBoundingClientRect(),w=Math.min(typeof config.width==='function'?config.width():config.width||236,innerWidth-32);
   menu.style.width=w+'px';const h=menu.offsetHeight;
   const x=Math.max(16,Math.min(r.right-w,innerWidth-w-16)),y=Math.max(16,Math.min(r.top-8,innerHeight-h-16));
-  a=M.rect(r.x+r.width/2,r.y+r.height/2,r.width,r.height);c=M.rect(x+w/2,y+h/2,w,h);Object.assign(menu.style,{left:x+'px',top:y+'px'});
+  a=M.rect(r.x+r.width/2,r.y+r.height/2,r.width,r.height);if(config.matchAnchor){a.radius=parseFloat(getComputedStyle(anchor).borderTopLeftRadius)||0;}c=M.rect(x+w/2,y+h/2,w,h);Object.assign(menu.style,{left:x+'px',top:y+'px'});
  }
  let openingColor=[48,54,56];
  function decorate(f,path){
   const q=Math.max(0,Math.min(1,(f.box.w-.41*a.w)/(c.w-.41*a.w))),lerp=(x,y)=>x+(y-x)*q;
-  const rgb=(phase==='opening'?openingColor:[48,54,56]).map((n,i)=>Math.round(lerp(n,[43,47,49][i])));
+  const rgb=(phase==='opening'||config.matchAnchor?openingColor:[48,54,56]).map((n,i)=>Math.round(lerp(n,[43,47,49][i])));
   surface.style.backgroundColor='rgba('+rgb.join(',')+','+(1-.07*Math.min(1,q/.22)+.03*Math.max(0,(q-.8)/.2))+')';
   chrome.style.display='';shape.setAttribute('d',path);
   const b=f.box,d=f.drop,pad=60,left=Math.min(b.x-b.w/2,d.x-d.w/2)-pad,top=Math.min(b.y-b.h/2,d.y-d.h/2)-pad;
@@ -39,10 +39,11 @@ window.createSourceAddMenu=(anchor,pick,config={})=>{
  function draw(f){
   frame=f;const {box,corner,drop,reveal,blur,glyph:alpha,glyphBlur,contentScale:s}=f;
   surface.hidden=false;glyph.hidden=alpha<=.001;anchor.style.opacity='0';menu.classList.add('source-morph');
+  if(config.matchAnchor){const cs=getComputedStyle(anchor),source=anchor.querySelector('i');if(source){const style=getComputedStyle(source);glyph.querySelector('i').className=source.className;glyph.style.color=style.color;glyph.style.fontSize=style.fontSize;}glyph.style.borderRadius=cs.borderTopLeftRadius;}
   const path=M.outline(box,corner,drop,f.blend);
   surface.style.clipPath='path("'+path+'")';decorate(f,path);surface.style.backdropFilter='blur(20px) saturate(145%)';
   glyph.style.transform='translate3d('+(drop.x-a.w/2)+'px,'+(drop.y-a.h/2)+'px,0) scale('+drop.w/a.w+','+drop.h/a.h+')';
-  glyph.style.width=a.w+'px';glyph.style.height=a.h+'px';glyph.style.opacity=String(alpha);glyph.style.filter='blur('+glyphBlur+'px)';
+  glyph.style.width=a.w+'px';glyph.style.height=a.h+'px';glyph.style.opacity=String(alpha);glyph.style.filter='blur('+glyphBlur+'px)';if(config.matchAnchor){let dot=glyph.querySelector('.source-morph-status');const original=anchor.querySelector('.restream-connector-dot');if(original){if(!dot){dot=document.createElement('span');dot.className='source-morph-status';glyph.append(dot);}dot.style.background=getComputedStyle(original).backgroundColor;dot.style.opacity=String(alpha);}}
   menu.style.transform='translate3d('+(box.x-c.x)+'px,'+(box.y-c.y)+'px,0) scale('+s+')';
   const insetX=Math.max(0,(c.w-box.w/s)/2),insetY=Math.max(0,(c.h-box.h/s)/2);
   menu.style.clipPath='inset('+insetY+'px '+insetX+'px round '+Math.max(0,corner/s)+'px)';
@@ -65,7 +66,7 @@ window.createSourceAddMenu=(anchor,pick,config={})=>{
   if(focus)buttons[0]?.focus({preventScroll:true});
  }
  function hide(immediate=false){
-  if(phase==='closed')return;if(phase==='closing'&&!immediate)return;
+  if(phase==='closed')return;if(phase==='closing'&&!immediate)return;if(config.matchAnchor){const cs=getComputedStyle(anchor);openingColor=(cs.backgroundColor.match(/[\d.]+/g)||[48,54,56]).slice(0,3).map(Number);}
   const start=frame||M.settled(a,c);if(phase!=='closing')config.onCloseStart?.();phase='closing';press=null;highlight(null);menu.inert=true;menu.setAttribute('aria-hidden','true');anchor.setAttribute('aria-expanded','false');
   if(menu.contains(document.activeElement))anchor.focus({preventScroll:true});
   if(immediate){job?.cancel();finish(false,++epoch);}else animate(false,start);
