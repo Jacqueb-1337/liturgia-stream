@@ -1316,3 +1316,21 @@ button.fx-add:not(:disabled){transition:background-color 120ms ease;scale:none}b
 #restream-insights .restream-title-fields :is(input,textarea,select){margin:0;min-width:0;border:1px solid var(--border);border-radius:9px;background:#171d20;color:var(--text);padding:10px 12px;font:inherit;outline-offset:2px}
 #restream-insights .restream-title-fields textarea{resize:vertical;min-height:72px}
 .restream-title-fields .button{justify-self:end;margin-top:5px}
+
+/* Wireless camera dialogs share Stream's dark operator surfaces. */
+dialog.wireless-camera-dialog{color:var(--text);background:#22282b;border:1px solid #41494d;border-radius:17px;padding:22px;width:min(470px,calc(100vw - 32px));max-height:calc(100vh - 48px);box-shadow:0 22px 70px #0009;overflow:auto}
+dialog.wireless-camera-dialog::backdrop{background:#080c10a6;backdrop-filter:blur(3px)}
+.wireless-camera-dialog form{gap:15px;margin:0}
+.wireless-dialog-header{display:flex;align-items:center;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--border)}
+.wireless-dialog-header h2{flex:1;font-size:18px;line-height:1.3;margin:0;font-weight:650}
+.wireless-dialog-emblem{display:grid;place-items:center;flex:0 0 38px;width:38px;height:38px;background:#15384d;border-radius:11px;color:#9acdf1}
+.wireless-dialog-close.button{display:grid;place-items:center;width:32px;height:32px;min-height:32px;padding:0;border-radius:9px}
+.wireless-camera-dialog label{color:var(--muted);font-weight:600;font-size:12px;gap:7px}
+.wireless-camera-dialog :is(input,select){appearance:auto;background:#171c20;color:var(--text);border:1px solid #485156;border-radius:9px;padding:10px 12px;min-height:40px;box-sizing:border-box;font-size:14px}
+.wireless-camera-dialog :is(input,select):focus-visible{outline:2px solid #79bcec;outline-offset:2px}
+.wireless-camera-dialog p{font-size:13px;line-height:1.5;color:var(--muted)}
+.wireless-camera-dialog .wireless-dialog-error{color:#ffaaa4}
+.wireless-dialog-error:empty{display:none}
+.wireless-dialog-actions{display:flex;justify-content:flex-end;gap:8px;padding-top:13px;border-top:1px solid var(--border)}
+.wireless-dialog-actions .button{min-width:88px;min-height:36px;border-radius:9px}
+.wireless-camera-dialog img{max-width:100%;height:auto;aspect-ratio:1;padding:12px;border-radius:12px}
