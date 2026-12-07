@@ -14,6 +14,8 @@ const PUBLISH_STALL_MS = 45000; // An alive FFmpeg process can still have a dead
 const ENCODER_RETRY_MS = 2000;
 const EBML_HEADER = 0x1a45dfa3;
 const MAX_PUBLISH_BUFFER = 6 * 1024 * 1024;
+const RECORDING_ID = '__local-recording';
+function buildRecordingArgs(file){return ['-hide_banner','-loglevel','warning','-nostdin','-fflags','+genpts+discardcorrupt','-probesize','524288','-analyzeduration','2500000','-f','mpegts','-i','pipe:0','-map','0:v:0','-map','0:a:0','-c','copy','-progress','pipe:2','-stats_period','1','-f','matroska','-n',file];}
 const sanitize = (s) => String(s || '')
   .replace(/rtmps?:\/\/\S+/gi, '[stream destination]')
   .replace(/FB-[\w?&=%.-]+/gi, '[stream key]')
@@ -163,7 +165,7 @@ class MultiOutputManager extends EventEmitter {
         // publisher can be stuck on a dead TCP/RTMPS session without exiting.
         // Recycle that one publisher; its normal 2s retry loop will reopen it.
         const lastFrameAt = target.lastPublisherProgressAt || target.publisherOpenedAt;
-        if (lastFrameAt && this.nowImpl() - lastFrameAt > PUBLISH_STALL_MS) {
+        if (!target.recording && lastFrameAt && this.nowImpl() - lastFrameAt > PUBLISH_STALL_MS) {
           if (!target.stallTerminationRequested) {
             target.stallTerminationRequested = true;
             target.error = 'Publisher stopped processing live video; reconnecting.';
@@ -174,7 +176,7 @@ class MultiOutputManager extends EventEmitter {
         }
         if (sink.writableLength > MAX_PUBLISH_BUFFER) {
           target.error = 'The publisher cannot keep up with the encoded stream.';
-          this.terminateProcess(target.child);
+          if(target.recording){target.error='Recording disk cannot keep up.';void this.failRecording(target);}else this.terminateProcess(target.child);
           continue;
         }
         try { sink.write(chunk); } catch (_) {}
@@ -214,8 +216,10 @@ class MultiOutputManager extends EventEmitter {
         d.timer = null;
         const prior = d.child;
         d.child = null;
-        if (prior) this.terminateProcess(prior);
+        if(d.recording){if(prior)void this.finalizeRecording(prior);this.targets.delete(d.id);this.emitStatus('recording-error',{sourceId:d.id,name:d.name,error:'Encoder restarted. Recording stopped; existing file retained.',file:d.url});}
+        else if (prior) this.terminateProcess(prior);
       }
+      if(!this.targets.size){void this.stop();return;}
       if (!this.explicitEncoder && /unknown encoder|no capable devices|error while opening encoder|cannot load/i.test(errorText)
         && this.encoderIndex < this.config.runtime.supported.length - 1) this.encoderIndex++;
       this.encoderRetries++;
@@ -235,7 +239,7 @@ class MultiOutputManager extends EventEmitter {
   addDestination(d, startPublisher = true) {
     if (this.targets.has(d.id)) return;
     const target = { id: d.id, name: d.name, platform:d.platform || 'other', url: d.outputUrl,
-      child: null, timer: null, retry: 0, error: '', state: 'connecting' };
+      recording:d.id===RECORDING_ID,child: null, timer: null, retry: 0, error: '', state: 'connecting' };
     this.targets.set(d.id, target);
     if (startPublisher && !this.encoderTimer) this.startPublisher(target);
     this.emitStatus('connecting', { sourceId: d.id, name: d.name });
@@ -243,7 +247,7 @@ class MultiOutputManager extends EventEmitter {
 
   async replaceDestination(id, outputUrl) {
     const target = this.targets.get(id);
-    if (!target || this.stopRequested) return {ok:false,reason:'Destination is not currently running.'};
+    if (!target || target.recording || this.stopRequested) return {ok:false,reason:'Destination is not currently running.'};
     target.url = outputUrl;
     target.error = '';
     // A connection attempt already in progress reads target.url immediately
@@ -254,7 +258,7 @@ class MultiOutputManager extends EventEmitter {
 
   async reconnectDestination(id, force = false) {
     const target = this.targets.get(id);
-    if (!target || this.stopRequested) return { ok: false, reason: 'Destination is not running in Stream.' };
+    if (!target || target.recording || this.stopRequested) return { ok: false, reason: 'Destination is not running in Stream.' };
     if (!force && target.state === 'live' && target.child) {
       this.diagnostic('destination-already-live', {sourceId:id, name:target.name});
       return {ok:true, skipped:true};
@@ -277,7 +281,7 @@ class MultiOutputManager extends EventEmitter {
 
   startPublisher(target) {
     if (this.stopRequested || !this.targets.has(target.id)) return;
-    const child = this.spawnProcess(this.config.runtime.executablePath, buildPublisherArgs(target.url), {
+    const child = this.spawnProcess(this.config.runtime.executablePath, (target.recording?buildRecordingArgs(target.url):buildPublisherArgs(target.url)), {
       stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true
     });
     target.child = child;
@@ -342,6 +346,7 @@ class MultiOutputManager extends EventEmitter {
         elapsedMs:Date.now()-openedAt,wasLive:target.state==='live',error:log || target.error || ''});
       target.child = null;
       if (this.stopRequested || !this.targets.has(target.id)) return;
+      if(target.recording){target.error=log||'Recording ended unexpectedly.';void this.failRecording(target);return;}
       target.retry++;
       const delayMs = PUBLISH_RETRY_MS;
       target.state = 'reconnecting';
@@ -454,14 +459,31 @@ class MultiOutputManager extends EventEmitter {
     });
   }
 
+  async finalizeRecording(child){
+    if(!child)return {ok:false,error:'No recording process.'};
+    if(child.exitCode!=null)return {ok:child.exitCode===0,error:child.exitCode===0?'':'Recorder exited with code '+child.exitCode};
+    return new Promise(resolve=>{
+      let finished=false;const finish=(ok,error='')=>{if(finished)return;finished=true;clearTimeout(timer);resolve({ok,error});};
+      const timer=setTimeout(()=>{void this.terminateProcess(child);finish(false,'Recording finalization timed out. Partial MKV retained.');},10000);
+      child.once('close',code=>finish(code===0,code===0?'':'Recording did not finalize cleanly. Partial MKV retained.'));
+      child.once('error',error=>finish(false,error.message));
+      try{child.stdin.end();}catch(error){finish(false,error.message);}
+    });
+  }
+  async failRecording(target){
+    if(!this.targets.has(target.id))return;
+    this.targets.delete(target.id);if(target.child)await this.finalizeRecording(target.child);
+    this.emitStatus('recording-error',{sourceId:target.id,name:target.name,error:target.error||'Recording failed.',file:target.url});
+    if(!this.targets.size)await this.stop();
+  }
   async stop(id = null) {
     if (id) {
       const target = this.targets.get(id);
       if (!target) return;
       this.targets.delete(id);
       if (target.timer !== null) this.clearTimeoutImpl(target.timer);
-      if (target.child) this.terminateProcess(target.child);
-      this.emitStatus('stopped', { sourceId: id, name: target.name });
+      if(target.recording){const result=await this.finalizeRecording(target.child);this.emitStatus(result.ok?'stopped':'recording-error',{sourceId:id,name:target.name,file:target.url,error:result.error});}
+      else {if (target.child) this.terminateProcess(target.child);this.emitStatus('stopped', { sourceId: id, name: target.name });}
       if (this.targets.size) return;
     }
     if (this.state === 'idle' || this.state === 'stopped') return;
@@ -471,8 +493,8 @@ class MultiOutputManager extends EventEmitter {
     this.encoderTimer = null;
     for (const target of this.targets.values()) {
       if (target.timer !== null) this.clearTimeoutImpl(target.timer);
-      if (target.child) this.terminateProcess(target.child);
-      this.emitStatus('stopped', { sourceId: target.id, name: target.name });
+      if(target.recording){const result=await this.finalizeRecording(target.child);this.emitStatus(result.ok?'stopped':'recording-error',{sourceId:target.id,name:target.name,file:target.url,error:result.error});}
+      else {if(target.child)this.terminateProcess(target.child);this.emitStatus('stopped',{sourceId:target.id,name:target.name});}
     }
     this.targets.clear();
     const child = this.encoder;
@@ -492,4 +514,4 @@ class MultiOutputManager extends EventEmitter {
   }
 }
 
-module.exports = { MultiOutputManager, buildSharedEncoderArgs, buildPublisherArgs, sanitize };
+module.exports = { MultiOutputManager, buildSharedEncoderArgs, buildPublisherArgs, buildRecordingArgs, RECORDING_ID, sanitize };
