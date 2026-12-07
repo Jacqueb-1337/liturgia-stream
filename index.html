@@ -68,7 +68,7 @@
           <div class="card service-card">
             <p class="eyebrow">STREAM STATUS</p>
             <div class="offline-state" id="stream-status"><span class="large-dot"></span><span id="stream-status-label">Not streaming</span></div>
-            <button class="button primary wide" id="go-live">Connect &amp; Start All</button>
+            <div class="live-split-button"><button class="button primary" id="go-live">Go Live</button><button type="button" class="button primary" id="record-local" title="Start local recording" aria-label="Start local recording" aria-pressed="false"><span class="record-indicator" aria-hidden="true"></span></button></div><p id="recording-status" class="helper recording-status" role="status" hidden></p>
             <button class="button secondary wide" id="apply-scene-live" hidden>Go Live with Changes</button>
             <p id="restream-live-health" class="restream-health" role="status" hidden></p>
             <div id="live-target-statuses" class="live-target-statuses"></div>
@@ -187,6 +187,7 @@
       <div id="restream-recovery-settings" class="device-card" hidden><label><input type="checkbox" id="restream-auto-restore"> Automatically restore interrupted destinations</label><p class="helper">After reauthorization, retry an enabled destination without restarting the shared stream. You can also retry it manually.</p></div><p id="restream-setup-health" class="restream-health" role="status" hidden></p>
       <div id="destination-cards" class="destination-grid" aria-label="Streaming destinations"></div>
       <p id="destination-status" class="helper" role="status">Add a destination to begin.</p>
+      <div class="device-card form-card quality-panel"><h2>Local recording</h2><p class="helper">Record the shared program to an MKV file with its existing video and audio quality. Recording does not require a streaming destination.</p><label for="recording-directory">Recording folder</label><div class="recording-folder-row"><input id="recording-directory" readonly aria-label="Recording folder"><button type="button" id="choose-recording-folder" class="button secondary">Browse</button></div></div>
       <div class="device-card form-card quality-panel">
         <h2>Shared stream quality</h2>
         <p class="helper">All connected destinations share one local H.264/AAC encode. The per-platform publishers remux without encoding a second copy.</p>
