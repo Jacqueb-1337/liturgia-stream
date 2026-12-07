@@ -1349,3 +1349,5 @@ dialog.wireless-camera-dialog::backdrop{background:#080c10a6;backdrop-filter:blu
 #monitor-output-list{display:flex;gap:7px;flex-wrap:wrap}.monitor-output-option{display:flex;align-items:center;gap:9px;border:1px solid var(--border);padding:6px 10px;border-radius:8px;background:var(--surface-raised);font-size:12px}.monitor-output-option input{width:15px;height:15px;min-height:0;margin:0;accent-color:var(--accent)}
 #monitor-output-status{margin:6px 0 0;font-size:11px}.mixer-monitor-row{display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap}.mixer-monitor-row small{font-size:10px;color:var(--muted)}.mixer-monitor-switch{flex:none}
 @media(prefers-reduced-motion:reduce){.record-indicator{transition:none}}
+
+.monitor-output-option>i{color:#9fc8ec}.monitor-output-option .monitor-remove.button{width:26px;height:26px;min-height:26px;padding:0;display:grid;place-items:center;border-radius:6px}.monitor-output-option .monitor-remove.button i{font-size:11px}.source-add-menu [data-source-type^="monitor-output:"] i{color:#9fc8ec}
