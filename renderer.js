@@ -2455,27 +2455,29 @@ function makeRestreamChannel(c,live) {
   toggle.setAttribute('aria-label',toggle.title+' '+name.textContent);
   toggle.onclick=()=>void toggleRestreamChannel(c);
   const controls=document.createElement('div');controls.className='restream-channel-controls';row.append(action,controls);
+  const actions=live?document.createElement('div'):controls;
+  if(live){actions.className='restream-channel-actions';controls.append(actions);}
   if(/^facebook$/i.test(c.platform||'')){
-    row.classList.add('restream-setup-channel');
     const privacy=document.createElement('button');
     privacy.type='button';privacy.className='button secondary restream-privacy';
     privacy.textContent='Privacy settings';
     privacy.title='Open Facebook business integrations. Select Restream.io, then View and edit. Changes apply to future streams.';
     privacy.onclick=()=>window.liturgiaStream.openRestreamDashboard('facebook-privacy').catch(e=>destinationStatus.textContent=e.message);
-    controls.append(privacy);
+    actions.append(privacy);
   }
   {
     const fix=document.createElement('button');fix.type='button';fix.className='button secondary restream-repair';fix.textContent=c.expired?'Reconnect':'Manage';fix.title='Open Restream channels in your browser';
-    fix.onclick=()=>window.liturgiaStream.openRestreamDashboard('channels',c.id).catch(e=>destinationStatus.textContent=e.message);controls.append(fix);
+    fix.onclick=()=>window.liturgiaStream.openRestreamDashboard('channels',c.id).catch(e=>destinationStatus.textContent=e.message);actions.append(fix);
   }
   if(live&&destinationState('restream-account')==='live'&&c.active===true&&!c.expired&&c.online!==true&&restreamHealth.stream&&!restreamHealth.error){
     const retry=document.createElement('button'),recovery=restreamHealth.recovery?.[c.id];
     retry.type='button';retry.className='button secondary';retry.textContent=recovery?.status==='requested'?'Retry again':'Retry destination';retry.disabled=restreamChannelBusy.has(c.id)||!!recovery?.busy;
     retry.onclick=async()=>{restreamChannelBusy.add(c.id);renderDestinationCards();try{restreamHealth=await window.liturgiaStream.retryRestreamChannel(c.id);}catch(error){streamStatusDetail.textContent=error.message;}finally{restreamChannelBusy.delete(c.id);renderDestinationCards();void refreshRestreamHealth();}};
-    controls.append(retry);
+    actions.append(retry);
     if(recovery?.status==='requested'||recovery?.status==='failed'){const note=document.createElement('small');note.textContent=recovery.status==='requested'?'Resume requested; awaiting delivery.':'Retry failed; review destination.';action.append(note);}
   }
-  controls.append(toggle);return row;
+  if(live){const switchRow=document.createElement('div');switchRow.className='restream-channel-switch-row';const caption=document.createElement('span');caption.textContent='Enable destination';switchRow.append(caption,toggle);controls.append(switchRow);}else controls.append(toggle);
+  return row;
 }
 async function toggleRestreamChannel(c) {
   if(restreamChannelBusy.has(c.id))return;
