@@ -177,3 +177,18 @@ test('wireless microphone slots are reserved independently of the twelve local i
   expect(devices.audioInputs.filter(i=>i.id.startsWith('wireless-audio:'))).toHaveLength(12);
  }finally{await fs.promises.rm(dir,{recursive:true,force:true});}
 });
+
+test('added audio output cards preserve independent monitor state and migrate legacy selections',async()=>{
+ const dir=await fs.promises.mkdtemp(path.join(os.tmpdir(),'stream-output-monitor-'));
+ try{
+  const store=createSettingsStore(dir,{isEncryptionAvailable:()=>true});
+  await fs.promises.writeFile(path.join(dir,'settings.json'),JSON.stringify({devices:{monitorOutputIds:['headphones','interface','headphones']}}));
+  expect((await store.load()).devices.audioOutputs).toEqual([{id:'headphones',label:'Audio output',monitor:true},{id:'interface',label:'Audio output',monitor:true}]);
+  const audioOutputs=[{id:'headphones',label:'Headphones',monitor:true},{id:'interface',label:'Interface',monitor:false}];
+  await store.saveDevices({audioOutputs,audioInputs:[{id:'mic',label:'Mic',gain:1,monitor:true}]});
+  const {devices}=await store.load();
+  expect(devices.audioOutputs).toEqual(audioOutputs);
+  expect(devices.audioInputs[0].monitor).toBe(true);
+  expect(devices.monitorOutputIds).toBeUndefined();
+ }finally{await fs.promises.rm(dir,{recursive:true,force:true});}
+});
