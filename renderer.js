@@ -2824,22 +2824,29 @@ async function removeAudioInput(id){
 
 var mixMaster,mixInputs,mixGeneration,mixProtection,mixMasterRack,offlineMixContext,mixMonitor;
 var monitorDevices=[];
-function monitorIds(){return selectedDevices.monitorOutputIds||[];}
+function audioOutputs(){if(!Array.isArray(selectedDevices.audioOutputs))selectedDevices.audioOutputs=(selectedDevices.monitorOutputIds||[]).map(id=>({id,label:'Audio output',monitor:true}));return selectedDevices.audioOutputs;}
+function monitorIds(){return audioOutputs().filter(x=>x.monitor===true).map(x=>x.id);}
+function addedOutputIds(){return audioOutputs().map(x=>x.id);}
 async function addMonitorOutput(id){
- if(!id||!monitorDevices.some(d=>d.deviceId===id)||monitorIds().includes(id))return;
- if(monitorIds().length>=8){document.getElementById('monitor-output-status').textContent='Maximum eight monitor outputs.';return;}
- selectedDevices.monitorOutputIds=[...monitorIds(),id];document.getElementById('monitor-output-status').textContent='';renderMonitorOutputs();syncMonitoring();await saveDeviceSelections();
+ const device=monitorDevices.find(d=>d.deviceId===id);if(!id||!device||addedOutputIds().includes(id))return;
+ if(audioOutputs().length>=8){document.getElementById('monitor-output-status').textContent='Maximum eight audio outputs.';return;}
+ audioOutputs().push({id,label:device.label||'Audio output',monitor:false});document.getElementById('monitor-output-status').textContent='';renderMonitorOutputs();syncMonitoring();await saveDeviceSelections();
 }
 async function removeMonitorOutput(id){
- selectedDevices.monitorOutputIds=monitorIds().filter(x=>x!==id);document.getElementById('monitor-output-status').textContent='';renderMonitorOutputs();syncMonitoring();await saveDeviceSelections();
+ selectedDevices.audioOutputs=audioOutputs().filter(x=>x.id!==id);document.getElementById('monitor-output-status').textContent='';renderMonitorOutputs();syncMonitoring();await saveDeviceSelections();
+}
+async function setOutputMonitor(id,enabled){
+ const output=audioOutputs().find(x=>x.id===id);if(!output)return;
+ output.monitor=!!enabled;document.getElementById('monitor-output-status').textContent='';renderMonitorOutputs();syncMonitoring();await saveDeviceSelections();
 }
 function renderMonitorOutputs(devices=monitorDevices){
- monitorDevices=devices;window.deviceCards?.refresh();updateMixerMonitorNotice();
+ monitorDevices=devices;for(const output of audioOutputs()){const name=devices.find(d=>d.deviceId===output.id)?.label;if(name)output.label=name;}
+ window.deviceCards?.refresh();updateMixerMonitorNotice();
 }
-function monitorOutputLabel(id){return monitorDevices.find(d=>d.deviceId===id)?.label||'Disconnected output';}
-function updateMixerMonitorNotice(){const el=document.getElementById('mixer-monitor-notice');if(!el)return;const wanted=!!selectedDevices.masterMonitor||audioInputs().some(i=>i.monitor);el.hidden=!wanted||monitorIds().length>0;el.textContent=el.hidden?'':'Add an audio output in Audio Devices to hear monitoring.';}
-
+function monitorOutputLabel(id){return monitorDevices.find(d=>d.deviceId===id)?.label||audioOutputs().find(x=>x.id===id)?.label||'Audio output';}
+function updateMixerMonitorNotice(){const el=document.getElementById('mixer-monitor-notice');if(!el)return;const wanted=!!selectedDevices.masterMonitor||audioInputs().some(i=>i.monitor);el.hidden=!wanted||monitorIds().length>0;el.textContent=el.hidden?'':'Enable Monitor on an audio output card in Audio Devices.';}
 function syncMonitoring(){if(!mixMonitor)return;mixMonitor.setTaps(window.streamAudioMonitor.selectedTaps({...selectedDevices,audioInputs:audioInputs()},mixInputs,mixProtection?.meter.node));void mixMonitor.setOutputs(monitorIds());}
+
 const mixPending=new Map(),mixRetryAt=new Map();
 function createMixMeter(context){
  const node=context.createAnalyser();node.fftSize=2048;
