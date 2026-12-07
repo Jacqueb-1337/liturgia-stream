@@ -1,0 +1,33 @@
+'use strict';
+const {app,BrowserWindow}=require('electron'),fs=require('fs/promises'),os=require('os'),path=require('path');
+app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(fn,label){const end=Date.now()+15000;while(Date.now()<end){if(await fn())return;await wait(100);}throw Error('Timed out: '+label);}
+(async()=>{
+ app.setPath('userData',await fs.mkdtemp(path.join(os.tmpdir(),'liturgia-monitor-')));
+ require('../main');await app.whenReady();let w;
+ await until(()=>w=BrowserWindow.getAllWindows().find(x=>x.webContents.getURL().endsWith('index.html')),'main window');
+ const rx=s=>w.webContents.executeJavaScript(s,true);
+ await until(()=>rx('!!window.deviceCards && !!window.streamAudioMonitor'),'audio UI');
+ await rx("document.querySelector('[data-page=audio]').click()");
+ await wait(1000);
+ await rx("renderMonitorOutputs([{deviceId:'smoke-headphones',label:'Test headphones'},{deviceId:'smoke-interface',label:'Test interface'}]);document.getElementById('add-audio-device').click()");
+ await until(()=>rx("!!document.querySelector('#audio-device-add-menu:not([hidden]) [data-source-type=\"monitor-output:smoke-headphones\"]')"),'monitor output menu');
+ const icon=await rx("document.querySelector('[data-source-type=\"monitor-output:smoke-headphones\"] i').className");
+ if(!icon.includes('fa-headphones'))throw Error('Incorrect icon');
+ await rx("document.querySelector('[data-source-type=\"monitor-output:smoke-headphones\"]').click()");
+ await until(()=>rx("monitorIds().includes('smoke-headphones')"),'first output selected');
+ await wait(650);await rx("document.getElementById('add-audio-device').click()");
+ await until(()=>rx("!!document.querySelector('#audio-device-add-menu:not([hidden]) [data-source-type=\"monitor-output:smoke-interface\"]')"),'second output menu');
+ await rx("document.querySelector('[data-source-type=\"monitor-output:smoke-interface\"]').click()");
+ await until(()=>rx("monitorIds().length===2"),'second output selected');
+ await until(()=>rx("window.liturgiaStream.getConfig().then(c=>c.devices.monitorOutputIds?.length===2)"),'saved outputs');
+ await rx("document.querySelector('#monitor-output-list [data-id=\"smoke-headphones\"] button').click()");
+ await until(()=>rx("monitorIds().length===1&&!monitorIds().includes('smoke-headphones')"),'remove output');
+ await until(()=>rx("window.liturgiaStream.getConfig().then(c=>c.devices.monitorOutputIds?.length===1)"),'saved removal');
+ const sw=await rx("document.querySelector('[aria-label=\"Monitor Master\"]')?.getAttribute('role')");
+ if(sw!=='switch')throw Error('Missing master monitor switch');
+ console.log('PASS: shared audio plus menu, headphone icon, multiple monitor outputs, persistent removal, mixer switch');
+ app.exit(0);
+})().catch(e=>{console.error(e);app.exit(1);});
