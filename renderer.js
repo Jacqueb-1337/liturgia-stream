@@ -2427,7 +2427,7 @@ function groupRestream(parent,live){
    button.onclick=()=>{
     if(live){
      for(const other of c.buttons.values())if(other!==e)other.menu?.close(true);
-     if(!e.menu){e.content=document.createElement('div');e.content.className='restream-live-connector-content';refreshRestreamConnector(c,e);e.menu=window.createSourceAddMenu(e.button,()=>{},{id:'restream-live-'+crypto.randomUUID(),label:restreamChannelLabel(e.channel),content:e.content,manual:true,width:290,iconClass:e.glyph.className});}
+     if(!e.menu){e.content=document.createElement('div');e.content.className='restream-live-connector-content';refreshRestreamConnector(c,e);e.menu=window.createSourceAddMenu(e.button,()=>{},{id:'restream-live-'+crypto.randomUUID(),label:restreamChannelLabel(e.channel),content:e.content,manual:true,width:290,matchAnchor:true,iconClass:e.glyph.className});}
      e.menu.open();
     }else openRestreamSetup(c,e);
    };
