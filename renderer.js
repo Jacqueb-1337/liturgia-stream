@@ -2784,7 +2784,7 @@ function reconcileWirelessAudioSlots(){
  if(!selectedDevices.audioInputs.some(i=>i.id===selectedDevices.microphoneId))selectedDevices.microphoneId=selectedDevices.audioInputs[0]?.id||'';
 }
 function deviceLabel(select,id,fallback){return Array.from(document.getElementById(select).options).find(o=>o.value===id)?.text||fallback;}
-function renderMediaDeviceLists(){renderMixer();window.deviceCards?.refresh();}
+function renderMediaDeviceLists(){renderMixer();window.deviceCards?.refresh();reconcileOfflineMonitoring();}
 
 async function addVideoDevice(id){
  if(!id||cameraIds().includes(id))return;
@@ -2845,7 +2845,7 @@ function renderMonitorOutputs(devices=monitorDevices){
 }
 function monitorOutputLabel(id){return monitorDevices.find(d=>d.deviceId===id)?.label||audioOutputs().find(x=>x.id===id)?.label||'Audio output';}
 function updateMixerMonitorNotice(){const el=document.getElementById('mixer-monitor-notice');if(!el)return;const wanted=!!selectedDevices.masterMonitor||audioInputs().some(i=>i.monitor);el.hidden=!wanted||monitorIds().length>0;el.textContent=el.hidden?'':'Enable Monitor on an audio output card in Audio Devices.';}
-function syncMonitoring(){if(!mixMonitor)return;mixMonitor.setTaps(window.streamAudioMonitor.selectedTaps({...selectedDevices,audioInputs:audioInputs()},mixInputs,mixProtection?.meter.node));void mixMonitor.setOutputs(monitorIds());}
+function syncMonitoring(){if(mixMonitor){mixMonitor.setTaps(window.streamAudioMonitor.selectedTaps({...selectedDevices,audioInputs:audioInputs()},mixInputs,mixProtection?.meter.node));void mixMonitor.setOutputs(monitorIds());}reconcileOfflineMonitoring();}
 
 const mixPending=new Map(),mixRetryAt=new Map();
 function createMixMeter(context){
@@ -2905,10 +2905,13 @@ function renderMixer(){
   const fader=document.createElement('div');fader.className='mixer-fader';const ticks=document.createElement('div');ticks.className='mixer-ticks';for(const db of [0,-6,-12,-18,-24,-36,-48,-60]){const tick=document.createElement('span');tick.textContent=db;tick.style.top=(-db/60*100)+'%';ticks.append(tick);}const track=document.createElement('div');track.className='mixer-meter-track';track.append(meter);fader.append(slider,ticks,track);const fx=document.createElement('button');fx.type='button';fx.className='button secondary mixer-fx-link';fx.textContent='FX';fx.setAttribute('aria-label','Edit effects for '+item.label);fx.onclick=()=>{setMixerOpen(false);document.querySelector('[data-page=audio]').click();window.deviceCards?.edit(row.dataset.meterId);};const monitor=document.createElement('button');monitor.type='button';monitor.className='restream-switch mixer-monitor-switch';monitor.setAttribute('role','switch');monitor.setAttribute('aria-label','Monitor '+item.label);monitor.title='Monitor this channel through selected audio outputs';monitor.setAttribute('aria-checked',String(!!item.monitor));monitor.onclick=()=>{const target=isMaster?selectedDevices:audioInputs().find(i=>i.id===item.id);if(!target)return;const key=isMaster?'masterMonitor':'monitor';target[key]=!target[key];item.monitor=target[key];monitor.setAttribute('aria-checked',String(item.monitor));updateMixerMonitorNotice();syncMonitoring();void saveDeviceSelections();};const monRow=document.createElement('div');monRow.className='mixer-monitor-row';const monLabel=document.createElement('small');monLabel.textContent='Monitor';monRow.append(monLabel,monitor);row.append(name,mute,fader,value,level,monRow,fx);box.append(row);
  }
 }
+function monitorRequested(){return monitorIds().length>0&&(!!selectedDevices.masterMonitor||audioInputs().some(i=>i.monitor));}
+function offlineMixerWanted(){return audioInputs().length>0&&(mixerOpen||monitorRequested());}
+function reconcileOfflineMonitoring(){if(outputActive||recorderStartPromise||recorderStopPromise||document.getElementById('benchmark-dialog')?.dataset.stage==='running'&&document.getElementById('benchmark-dialog')?.open)return;if(offlineMixerWanted()){if(!outputAudioContext)void startOfflineMixer();}else if(offlineMixContext)releaseOfflineMixer();}
 function releaseOfflineMixer(){const ctx=offlineMixContext;offlineMixContext=null;if(!ctx)return;if(outputAudioContext===ctx){cleanupMixer();outputAudioContext=null;}if(ctx.state!=='closed')void ctx.close().catch(()=>{});}
-async function startOfflineMixer(){if(outputActive||!mixerOpen||outputAudioContext||recorderStartPromise||recorderStopPromise||!audioInputs().length)return;const ctx=new AudioContext({sampleRate:currentOutputConfig.audioSampleRate||48000});offlineMixContext=ctx;outputAudioContext=ctx;try{await ctx.resume();if(offlineMixContext!==ctx||outputActive||!mixerOpen){if(offlineMixContext===ctx)releaseOfflineMixer();return;}const silent=ctx.createGain();silent.gain.value=0;silent.connect(ctx.destination);await connectMixer(silent);}catch(e){if(offlineMixContext===ctx){releaseOfflineMixer();document.getElementById('audio-message').textContent='Mixer preview unavailable: '+e.message;}}}
+async function startOfflineMixer(){if(outputActive||!offlineMixerWanted()||outputAudioContext||recorderStartPromise||recorderStopPromise||document.getElementById('benchmark-dialog')?.dataset.stage==='running'&&document.getElementById('benchmark-dialog')?.open)return;const ctx=new AudioContext({sampleRate:currentOutputConfig.audioSampleRate||48000});offlineMixContext=ctx;outputAudioContext=ctx;try{await ctx.resume();if(offlineMixContext!==ctx||outputActive||!offlineMixerWanted()){if(offlineMixContext===ctx)releaseOfflineMixer();return;}const silent=ctx.createGain();silent.gain.value=0;silent.connect(ctx.destination);await connectMixer(silent);}catch(e){if(offlineMixContext===ctx){releaseOfflineMixer();document.getElementById('audio-message').textContent='Mixer preview unavailable: '+e.message;}}}
 async function recoverMixInputs(){
- if(mixerOpen&&!outputActive&&!outputAudioContext){await startOfflineMixer();return;}
+ if(!outputActive&&!outputAudioContext){if(offlineMixerWanted())await startOfflineMixer();return;}
  if(!outputAudioContext||!mixMaster)return;
  const generation=mixGeneration;
  for(const input of audioInputs()){
@@ -2947,8 +2950,8 @@ mixerToggle.innerHTML='<i class="fa-solid fa-sliders" aria-hidden="true"></i>';
 mixerToggle.setAttribute('aria-label','Audio mixer');mixerToggle.title='Audio mixer';mixerToggle.classList.add('source-add-trigger');
 mixerPanel.hidden=false;mixerPanel.inert=false;
 const closeMixer=document.createElement('button');closeMixer.type='button';closeMixer.className='button secondary mixer-collapse';closeMixer.innerHTML='<i class="fa-solid fa-chevron-down"></i>';closeMixer.setAttribute('aria-label','Collapse mixer');mixerPanel.querySelector('.dock-heading').append(closeMixer);const monitorNotice=document.createElement('p');monitorNotice.id='mixer-monitor-notice';monitorNotice.className='helper';monitorNotice.hidden=true;monitorNotice.setAttribute('role','status');mixerPanel.querySelector('.dock-heading').after(monitorNotice);updateMixerMonitorNotice();
-const mixerMenu=window.createSourceAddMenu(mixerToggle,()=>{}, {id:'mixer-morph',label:'Audio mixer',icon:'sliders',content:mixerPanel,manual:true,nonmodal:true,width:()=>Math.max(210,Math.min(760,96*(audioInputs().length+1)+40)),onState:open=>{mixerOpen=open;if(open)void startOfflineMixer();else releaseOfflineMixer();}});
-function setMixerOpen(open,immediate=false){mixerOpen=!!open;if(open){mixerMenu.open();void startOfflineMixer();}else{mixerMenu.close(immediate);releaseOfflineMixer();}}
+const mixerMenu=window.createSourceAddMenu(mixerToggle,()=>{}, {id:'mixer-morph',label:'Audio mixer',icon:'sliders',content:mixerPanel,manual:true,nonmodal:true,width:()=>Math.max(210,Math.min(760,96*(audioInputs().length+1)+40)),onState:open=>{mixerOpen=open;reconcileOfflineMonitoring();}});
+function setMixerOpen(open,immediate=false){mixerOpen=!!open;if(open)mixerMenu.open();else mixerMenu.close(immediate);reconcileOfflineMonitoring();}
 closeMixer.onclick=()=>setMixerOpen(false);
 let mixerDrag=null;
 mixerToggle.addEventListener('pointerdown',e=>{if(e.button!==0)return;const r=mixerDock.getBoundingClientRect();mixerDrag={id:e.pointerId,x:e.clientX,y:e.clientY,left:r.left,top:r.top,moved:false};mixerToggle.setPointerCapture(e.pointerId);});
@@ -2956,7 +2959,7 @@ mixerToggle.addEventListener('pointermove',e=>{const d=mixerDrag;if(!d||d.id!==e
 function releaseMixer(e){const d=mixerDrag;if(!d||d.id!==e.pointerId)return;mixerDrag=null;if(!d.moved){if(e.type==='pointerup')setMixerOpen(true);return;}const r=mixerDock.getBoundingClientRect(),x=Math.max(12,Math.min(innerWidth-r.width-12,r.left)),y=Math.max(12,Math.min(innerHeight-r.height-12,r.top)),mx=innerWidth-r.width-12,my=innerHeight-r.height-12;const edge=[['x',12,x-12],['x',mx,mx-x],['y',12,y-12],['y',my,my-y]].sort((a,b)=>a[2]-b[2])[0];const left=edge[0]==='x'?edge[1]:x,top=edge[0]==='y'?edge[1]:y;Object.assign(mixerDock.style,{left:left+'px',top:top+'px'});if(!matchMedia('(prefers-reduced-motion: reduce)').matches)mixerDock.animate([{transform:'translate('+(x-left)+'px,'+(y-top)+'px)'},{transform:'none'}],{duration:280,easing:'cubic-bezier(.2,.8,.2,1)'});}
 mixerToggle.addEventListener('pointerup',releaseMixer);mixerToggle.addEventListener('pointercancel',releaseMixer);mixerToggle.onclick=e=>{if(e.detail===0)setMixerOpen(!mixerOpen);};
 window.addEventListener('resize',()=>{const r=mixerDock.getBoundingClientRect();if(mixerDock.style.left){mixerDock.style.left=Math.max(12,Math.min(innerWidth-r.width-12,r.left))+'px';mixerDock.style.top=Math.max(12,Math.min(innerHeight-r.height-12,r.top))+'px';}});
-window.addEventListener('pagehide',()=>setMixerOpen(false,true));
+window.addEventListener('pagehide',()=>{setMixerOpen(false,true);releaseOfflineMixer();});
 function fitLiveCanvas(){
  const frame=document.querySelector('#page-live .preview-frame');if(!frame)return;const panel=frame.parentElement;
  if(!panel.clientWidth||!panel.clientHeight)return;
