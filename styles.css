@@ -1111,12 +1111,12 @@ body:not(:has(#page-live.active)) #audio-mixer-dock{display:none!important}
 .audio-effects .vst-status{display:block;overflow-wrap:anywhere;font-size:11px}
 .source-add-anchor{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:7px 0 12px;color:var(--muted);font-size:12px}
 .source-add-trigger{width:34px;height:34px;flex:none;border-radius:50%;border:1px solid #ffffff20;background:#303638;color:var(--text);display:grid;place-items:center;font-size:17px;cursor:pointer;box-shadow:0 2px 7px #0003}
-.source-add-trigger:hover{background:#41494c}.source-add-trigger:focus-visible,.source-add-menu button:focus-visible{outline:2px solid var(--accent-hover);outline-offset:2px}
+.source-add-trigger:hover{background:#41494c}.source-add-trigger:focus-visible,.source-add-menu .source-add-items > button:focus-visible{outline:2px solid var(--accent-hover);outline-offset:2px}
 .source-add-menu{position:fixed;z-index:1050;padding:8px;box-sizing:border-box;overflow:hidden;transform-origin:top left;border:1px solid #ffffff24;border-radius:16px;background:rgba(43,47,49,.96);backdrop-filter:blur(20px);box-shadow:0 12px 32px #0007,0 3px 10px #0004;will-change:transform,border-radius;max-height:calc(100vh - 32px)}
 .source-add-menu[inert]{pointer-events:none}.source-add-items{transform-origin:center;display:flex;flex-direction:column;overflow:auto;max-height:calc(100vh - 50px)}
-.source-add-menu button{border:0;border-radius:8px;background:transparent;color:var(--text);display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;padding:12px;min-height:40px;width:100%;font-size:13px;cursor:pointer;flex:none}.source-add-menu button:hover,.source-add-menu button:focus-visible{background:#ffffff13}.source-add-menu button:active{background:#ffffff23}.source-add-menu button i{width:20px;text-align:center;font-size:15px;color:var(--muted)}
+.source-add-menu .source-add-items > button{border:0;border-radius:8px;background:transparent;color:var(--text);display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;padding:12px;min-height:40px;width:100%;font-size:13px;cursor:pointer;flex:none}.source-add-menu .source-add-items > button:hover,.source-add-menu .source-add-items > button:focus-visible{background:#ffffff13}.source-add-menu .source-add-items > button:active{background:#ffffff23}.source-add-menu .source-add-items > button i{width:20px;text-align:center;font-size:15px;color:var(--muted)}
 .source-add-menu{border-radius:24px;padding:8px;transform-origin:center}
-.source-add-menu button{border-radius:16px;min-height:44px;font-size:14px}.source-add-menu button i{font-size:20px}
+.source-add-menu .source-add-items > button{border-radius:16px;min-height:44px;font-size:14px}.source-add-menu .source-add-items > button i{font-size:20px}
 .source-add-menu.source-morph{background:transparent;border-color:transparent;box-shadow:none;backdrop-filter:none;will-change:transform,clip-path}
 .source-add-barrier{position:fixed;inset:0;z-index:1048;background:transparent;touch-action:none}
 .source-add-surface{position:fixed;inset:0;z-index:1049;pointer-events:none;background:rgba(43,47,49,.93);backdrop-filter:blur(20px) saturate(145%);will-change:clip-path}
@@ -1379,3 +1379,16 @@ dialog.benchmark-dialog[open]{display:grid}
 .benchmark-footer{border-top:1px solid var(--border);padding:12px 20px;display:flex;align-items:center;justify-content:space-between;gap:10px;background:#22282b}.benchmark-footer>span{font-size:10px;color:var(--muted);max-width:180px}.benchmark-footer>div{display:flex;gap:8px;flex:none}.benchmark-footer .button{min-height:34px;padding:7px 13px;border-radius:9px;font-size:12px}
 @media(max-width:480px){.benchmark-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.benchmark-footer>span{display:none}.benchmark-footer{justify-content:flex-end}.benchmark-body,.benchmark-header{padding:12px}.benchmark-preferences{gap:8px}}
 @media(prefers-reduced-motion:reduce){.benchmark-toggle,.benchmark-toggle::after,.benchmark-progress-row progress::-webkit-progress-value{transition:none}}
+
+/* Custom destination popovers are not add-source menu items. */
+.restream-live-connector-content{padding:5px;min-width:0}
+.restream-live-connector-content>.restream-channel-row{padding:5px;gap:10px}
+.restream-live-connector-content .live-target-connect{padding:3px 2px;gap:4px}
+.restream-live-connector-content .live-target-name{font-size:13px;line-height:1.35}
+.restream-live-connector-content .restream-channel-controls{display:flex;flex-direction:column;align-items:stretch;gap:9px;padding:0;margin:0}
+.restream-live-connector-content .restream-channel-actions{display:flex;flex-wrap:wrap;gap:6px}
+.restream-live-connector-content .restream-channel-actions>.button{flex:1 1 auto;width:auto;min-width:0;min-height:30px;padding:6px 9px;margin:0;border-radius:8px;font-size:11px;line-height:1.3;text-align:center;white-space:normal}
+.restream-live-connector-content .restream-channel-switch-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 2px 1px;border-top:1px solid var(--border)}
+.restream-live-connector-content .restream-channel-switch-row>span{font-size:11px;color:var(--muted)}
+.restream-live-connector-content .restream-switch{display:inline-flex;flex:0 0 38px;width:38px;min-width:38px;max-width:38px;height:22px;min-height:22px;max-height:22px;padding:3px;gap:0;border-radius:12px;justify-content:flex-start;box-sizing:border-box}
+.restream-live-connector-content .restream-switch::after{flex:0 0 16px}
