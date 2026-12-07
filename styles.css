@@ -1271,3 +1271,17 @@ button.fx-add:not(:disabled){transition:background-color 120ms ease;scale:none}b
 .wireless-camera-dialog input,.wireless-camera-dialog select {width:100%;min-width:0;}
 .wireless-camera-dialog p {margin:0;overflow-wrap:anywhere;}
 .wireless-camera-dialog img {align-self:center;background:white;padding:8px;border-radius:8px;object-fit:contain;}
+
+/* Transparent scroll tracks throughout Stream; retain native thumb interaction. */
+* { scrollbar-color: #596369 transparent; scrollbar-width: thin; }
+*::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
+*::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
+*::-webkit-scrollbar-thumb { background: #596369; border-radius: 8px; }
+.device-channel.editing .device-edit.button { right: 22px; }
+.device-fx-overlay #audio-effects-rack { padding-right: 16px; scrollbar-gutter: stable; }
+.device-fx-overlay .fx-rack-heading { padding-right: 46px; }
+.eq-band-toolbar { align-items: flex-start; }
+.eq-band-toolbar .eq-notch-actions { align-items: center; align-self: flex-start; gap: 5px; }
+.eq-band-toolbar .eq-notch-actions button { display: grid; place-items: center; box-sizing: border-box; width: 28px; height: 28px; min-height: 28px; margin: 0; padding: 0; line-height: 1; }
+.eq-band-toolbar .eq-band-tabs button { height: 28px; min-height: 28px; box-sizing: border-box; }
+.source-add-items .eq-filter-icon { width: 36px; height: 24px; flex: 0 0 36px; color: #badcf3; }
