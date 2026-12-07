@@ -9,6 +9,8 @@ async function until(fn,label,timeout=20000){const end=Date.now()+timeout;while(
  await until(()=>w=BrowserWindow.getAllWindows().find(x=>x.webContents.getURL().endsWith('index.html')),'window');
  const rx=s=>w.webContents.executeJavaScript(s,true);
  await until(()=>rx("!!window.streamBenchmarkPlan&&!!document.getElementById('open-benchmark').onclick"),'benchmark UI');
+ await until(()=>rx("Array.from(document.getElementById('video-device').options).some(o=>o.value)"),'fake camera enumeration');
+ await rx("addVideoDevice(Array.from(document.getElementById('video-device').options).find(o=>o.value).value)");
  await rx("window.liturgiaStream.saveQuality({width:640,height:360,fps:15,videoBitrateKbps:1400,audioBitrateKbps:128,audioSampleRate:48000,encoderPreference:'libx264',renderingGpuPreference:'system'})");
  await rx("document.querySelector('[data-page=stream]').click();document.getElementById('open-benchmark').click()");
  await until(()=>rx("document.getElementById('benchmark-dialog').open"),'dialog');
