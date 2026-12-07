@@ -1,0 +1,35 @@
+'use strict';
+const {app,BrowserWindow}=require('electron'),fs=require('fs/promises'),os=require('os'),path=require('path');
+app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(fn,label){const end=Date.now()+20000;while(Date.now()<end){if(await fn())return;await wait(150);}throw Error('Timed out: '+label);}
+(async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'liturgia-eq-menu-'));
+ app.setPath('userData',dir);require('../main');await app.whenReady();
+ let w;await until(()=>w=BrowserWindow.getAllWindows().find(x=>x.webContents.getURL().endsWith('index.html')),'main window');
+ const rx=s=>w.webContents.executeJavaScript(s,true);
+ await until(()=>rx('!!window.deviceCards&&!!window.effectRackUi'),'device cards');
+ await rx("document.querySelector('[data-page=audio]').click();window.deviceCards.edit('master')");
+ await wait(700);
+ await rx("document.querySelector('.fx-add').click()");
+ await until(()=>rx("!document.getElementById('effect-add-menu').hidden"),'effect menu');
+ await rx("document.querySelector('#effect-add-menu [data-source-type=notch]').click()");
+ await until(()=>rx("!!document.querySelector('.eq-notch-actions [aria-label=\"Add notch\"]')"),'notch editor');
+ await wait(900);
+ await rx("document.querySelector('.eq-notch-actions [aria-label=\"Add notch\"]').click()");
+ await until(()=>rx("!!document.querySelector('[id^=eq-filter-menu-]:not([hidden])')"),'morph menu');
+ const icons=await rx("Array.from(document.querySelectorAll('[id^=eq-filter-menu-]:not([hidden]) [role=menuitem]')).map(b=>[b.dataset.sourceType,b.querySelector('svg path:last-child')?.getAttribute('d')])");
+ if(icons.length!==6||new Set(icons.map(x=>x[1])).size!==6||icons.some(x=>!x[1]))throw Error('Missing distinct curve icons');
+ if(await rx("!!document.querySelector('.eq-notch-actions select')"))throw Error('Legacy dropdown remains');
+ await rx("document.querySelector('[id^=eq-filter-menu-]:not([hidden]) [data-source-type=highpass]').click()");
+ await until(()=>rx("document.querySelectorAll('.eq-handle').length===2"),'selected filter added');
+ await wait(750);
+ const layout=await rx("(()=>{const rack=document.querySelector('.device-fx-overlay #audio-effects-rack'),check=document.querySelector('.device-channel.editing .device-edit'),a=document.querySelector('.eq-notch-actions [aria-label=\"Add notch\"]'),b=document.querySelector('.eq-notch-actions [aria-label=\"Remove selected notch\"]');return {track:getComputedStyle(rack).scrollbarColor,checkClear:rack.getBoundingClientRect().right-check.getBoundingClientRect().right,add:a.getBoundingClientRect().top,remove:b.getBoundingClientRect().top,ha:a.offsetHeight,hb:b.offsetHeight};})()");
+ if(!layout.track.includes('rgba(0, 0, 0, 0)')&&!layout.track.includes('transparent'))throw Error('Opaque scrollbar '+layout.track);
+ if(layout.checkClear<15||Math.abs(layout.add-layout.remove)>1||layout.ha!==layout.hb)throw Error('Misaligned controls '+JSON.stringify(layout));
+ await rx("document.querySelector('.device-channel.editing .device-edit').click()");
+ await until(()=>rx("!document.querySelector('[id^=eq-filter-menu-]')"),'popover disposed');
+ console.log('PASS: six response curve icons, filter selection, transparent scrollbar, checkmark clearance, aligned controls and disposal',layout);
+ app.exit(0);
+})().catch(e=>{console.error(e);app.exit(1);});
