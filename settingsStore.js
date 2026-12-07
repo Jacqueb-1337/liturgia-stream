@@ -121,6 +121,7 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
         destination,
         destinations: savedDestinations(stored).map(publicDestination),
         output: { ...DEFAULT_CONFIG.output, ...(stored.output || {}), encoderPreference: normalizedEncoderChoice(stored.output?.encoderPreference), renderingGpuPreference: normalizedRenderingGpu(stored.output?.renderingGpuPreference) },
+        recordingDirectory: typeof stored.recordingDirectory==='string'?stored.recordingDirectory:'',
         restreamAutoRestore: stored.restreamAutoRestore===true,
         devices: normalizeDeviceConfig(stored.devices),
         scenes: configuredScenes(stored),
@@ -203,6 +204,11 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
       const previous=await readRaw();
       await writeRaw({...previous,restreamAutoRestore:enabled});
       return enabled;
+    },
+
+    async saveRecordingDirectory(directory) {
+      if(typeof directory!=='string'||!path.isAbsolute(directory))throw Error('Choose a local recording folder.');
+      const previous=await readRaw();await writeRaw({...previous,recordingDirectory:directory});return directory;
     },
 
     async saveOutput(output) {
