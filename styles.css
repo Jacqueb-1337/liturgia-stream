@@ -1435,3 +1435,5 @@ button.morph-select[hidden]{display:none!important}
 .morph-select:disabled{opacity:.5;cursor:default}
 .benchmark-dialog .morph-select{width:auto;min-width:112px;max-width:65%}
 .wse-field .morph-select{max-width:100%;min-height:30px}
+
+.fx-monitor-preview{font-size:12px;color:var(--muted);text-align:right}.fx-monitor-preview[hidden]{display:none!important}

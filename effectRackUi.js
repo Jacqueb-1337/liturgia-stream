@@ -4,7 +4,7 @@ const api=window.streamEffectChain,root=document.getElementById('audio-effects-r
 if(!root)return;
 let disposeEq=null;let channel='master',selected='',drag=null,sig='',editing=null;const inspected=new Map(),loading=new Set(),inspectErrors=new Map();
 const select=document.createElement('select');select.setAttribute('aria-label','Effects channel');
-const header=document.createElement('div');header.className='fx-rack-heading';const heading=document.createElement('div');heading.innerHTML='<p class="eyebrow">SIGNAL CHAIN</p><h2>Effects rack</h2>';header.append(heading);
+const header=document.createElement('div');header.className='fx-rack-heading';const heading=document.createElement('div');heading.innerHTML='<p class="eyebrow">SIGNAL CHAIN</p><h2>Effects rack</h2>';const preview=document.createElement('small');preview.id='audio-edit-monitor-preview';preview.className='fx-monitor-preview';preview.hidden=true;preview.setAttribute('role','status');header.append(heading,preview);
 const grid=document.createElement('div');grid.className='fx-grid';const editor=document.createElement('div');editor.className='fx-editor';editor.hidden=true;
 const add=document.createElement('button');add.type='button';add.className='fx-tile fx-add';add.innerHTML='<i class="fa-solid fa-plus" aria-hidden="true"></i><span>Add effect</span>';add.setAttribute('aria-label','Add effect');
 const trigger=document.createElement('button');trigger.type='button';trigger.className='source-add-trigger';trigger.setAttribute('aria-label','Add effect');trigger.innerHTML='<i class="fa-solid fa-plus"></i>';

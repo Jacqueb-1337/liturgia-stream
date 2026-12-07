@@ -2,7 +2,10 @@
 'use strict';
 // Monitoring taps are parallel to the program path. Nothing from this bus
 // is connected back into the program mix or the AudioContext default sink.
-function selectedTaps(settings,inputs,master){
+function selectedTaps(settings,inputs,master,previewId=null){
+ // Edit audition overrides only the monitor bus, never program routing.
+ if(previewId==='master')return master?[master]:[];
+ if(previewId){const tap=inputs?.get(previewId)?.meter?.node;return tap?[tap]:[];}
  if(settings.masterMonitor)return master?[master]:[];
  return (settings.audioInputs||[]).filter(i=>i.monitor).map(i=>inputs.get(i.id)?.meter?.node).filter(Boolean);
 }
