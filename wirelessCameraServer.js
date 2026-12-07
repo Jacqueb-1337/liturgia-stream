@@ -14,11 +14,11 @@ function normalizeSlots(slots){
  return (Array.isArray(slots)?slots:[]).slice(0,12).filter(s=>s&&SLOT.test(s.id)&&TOKEN.test(s.token)&&Number.isInteger(s.number)&&s.number>=1&&s.number<=999&&!used.has(s.id)&&!numbers.has(s.number)&&used.add(s.id)&&numbers.add(s.number)).map(s=>({id:s.id,token:s.token,number:s.number,name:String(s.name||'Camera').trim().slice(0,80)||'Camera'}));
 }
 function localAddresses(){return Object.values(os.networkInterfaces()).flat().filter(a=>a.family==='IPv4'&&!a.internal).map(a=>a.address);}
-function createWirelessCameraServer({userData,notify,dialog,window}){
+function createWirelessCameraServer({userData,notify,dialog,window,port=PORT,addresses=localAddresses}){
  let slots=[],server,wss,config=null,heartbeat,starting=null,epoch=0;
  const active=new Map(),file=path.join(userData,'wireless-camera-tls.json');
  try{config=JSON.parse(fs.readFileSync(file,'utf8'));}catch{}
- function status(){return {url:server?.listening&&config?'https://'+config.host+':'+PORT:'',addresses:localAddresses(),host:config?.host||'',bind:config?.bind||'',connected:[...active.keys()],localTrust:!!config?.ca,fingerprint:config?.fingerprint||'',expires:config?.expires||''};}
+ function status(){return {url:server?.listening&&config?'https://'+config.host+':'+server.address().port:'',addresses:addresses(),host:config?.host||'',bind:config?.bind||'',connected:[...active.keys()],localTrust:!!config?.ca,fingerprint:config?.fingerprint||'',expires:config?.expires||''};}
  function disconnect(id,ws){if(active.get(id)!==ws)return;active.delete(id);notify({type:'disconnect',id,session:ws.session});}
  function stop(){epoch++;clearInterval(heartbeat);for(const ws of wss?.clients||[])ws.terminate();for(const [id,ws] of active)disconnect(id,ws);wss?.close();server?.close();server=null;wss=null;}
  function setSlots(value){slots=normalizeSlots(value);for(const [id,ws] of active){if(!slots.some(s=>s.id===id&&s.token===ws.token)){disconnect(id,ws);ws.close(1008,'Slot removed');}}return status();}
@@ -27,18 +27,18 @@ function createWirelessCameraServer({userData,notify,dialog,window}){
   if(server?.listening)return status();
   const generation=epoch;
   if(!config)throw Error('Set up a trusted HTTPS certificate first.');
-  if(!localAddresses().includes(config.bind))throw Error('Selected LAN interface is unavailable.');
+  if(!addresses().includes(config.bind))throw Error('Selected LAN interface is unavailable.');
   const options={cert:fs.readFileSync(config.cert),key:fs.readFileSync(config.key),minVersion:'TLSv1.2'};
   config.expires=inspectCertificate(options.cert,config.host);
   const origin='https://'+config.host+':'+PORT;
   const listener=https.createServer(options,(req,res)=>{
-   const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Permissions-Policy':'camera=(self), microphone=(self)','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' wss://"+config.host+":"+PORT+"; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"};
+   const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Permissions-Policy':'camera=(self), microphone=(self)','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' wss://"+config.host+":"+listener.address().port+"; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"};
    const fileName=req.url==='/'?'phoneCamera.html':req.url==='/phoneCamera.js'?'phoneCamera.js':null;
    if(req.method!=='GET'||!fileName){res.writeHead(404,headers);res.end();return;}
    res.writeHead(200,{...headers,'Content-Type':fileName.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8'});res.end(fs.readFileSync(path.join(__dirname,fileName)));
   });
   const sockets=new WebSocketServer({noServer:true,maxPayload:128*1024});
-  listener.on('upgrade',(req,socket,head)=>{if(req.url!=='/signal'||req.headers.origin!==origin||sockets.clients.size>=24){socket.destroy();return;}sockets.handleUpgrade(req,socket,head,ws=>sockets.emit('connection',ws));});
+  listener.on('upgrade',(req,socket,head)=>{if(req.url!=='/signal'||req.headers.origin!==origin()||sockets.clients.size>=24){socket.destroy();return;}sockets.handleUpgrade(req,socket,head,ws=>sockets.emit('connection',ws));});
   sockets.on('connection',ws=>{
    ws.alive=true;ws.on('pong',()=>ws.alive=true);
    const timeout=setTimeout(()=>{if(!ws.slot)ws.close(1008,'Pairing required');},10000);
@@ -56,7 +56,7 @@ function createWirelessCameraServer({userData,notify,dialog,window}){
     if(!ws.offered&&msg.type==='offer'&&typeof msg.sdp==='string'&&msg.sdp.length<100000){ws.offered=true;notify({type:'offer',id:ws.slot,session:ws.session,sdp:msg.sdp});}
    });
   });
-  try{await new Promise((resolve,reject)=>{listener.once('error',reject);listener.listen(PORT,config.bind,resolve);});}catch(e){sockets.close();listener.close();throw e;}
+  try{await new Promise((resolve,reject)=>{listener.once('error',reject);listener.listen(port,config.bind,resolve);});}catch(e){sockets.close();listener.close();throw e;}
   if(generation!==epoch){sockets.close();listener.close();return status();}
   server=listener;wss=sockets;server.on('error',()=>stop());
   heartbeat=setInterval(()=>{for(const ws of sockets.clients){if(!ws.alive)ws.terminate();else{ws.alive=false;ws.ping();}}},5000);heartbeat.unref?.();
@@ -64,7 +64,7 @@ function createWirelessCameraServer({userData,notify,dialog,window}){
  }
  async function configure({host,bind,mode='import'}){
   host=String(host||'').trim().toLowerCase();bind=String(bind||'').trim();
-  if(!/^[a-z0-9][a-z0-9.-]{0,252}$/.test(host)||!localAddresses().includes(bind))throw Error('Enter the certificate hostname and a local IPv4 address.');
+  if(!/^[a-z0-9][a-z0-9.-]{0,252}$/.test(host)||!addresses().includes(bind))throw Error('Enter the certificate hostname and a local IPv4 address.');
   if(mode==='local'){
    const next={host,bind,...await createLocalCertificate(userData,host)};
    return saveConfig(next);
