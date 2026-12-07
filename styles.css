@@ -280,7 +280,7 @@ body:has(#page-scenes.active) main {
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
-  scrollbar-color: #50575a #1a1c1d;
+  scrollbar-color: #596369 transparent;
 }
 #page-scenes .scene-card {
   min-width: 0;
@@ -426,7 +426,7 @@ body:has(#page-scenes.active) main {
   overflow-y: auto;
   padding: 10px;
   scrollbar-width: thin;
-  scrollbar-color: #50575a #1a1c1d;
+  scrollbar-color: #596369 transparent;
 }
 #page-scenes .editor-panel > .helper {
   margin: 7px 0 6px;
