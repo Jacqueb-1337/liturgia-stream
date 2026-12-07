@@ -17,7 +17,7 @@ body { margin: 0; min-width: 0; min-height: 0; background: var(--bg); color: var
 button, input, select { font: inherit; }
 .app-header { height: 62px; display: flex; align-items: center; justify-content: space-between; padding: 0 30px; border-bottom: 1px solid var(--border); }
 .brand { display: flex; gap: 11px; align-items: center; font-size: 16px; letter-spacing: .1px; }
-.brand-mark { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; color: white; background: var(--accent); font-weight: 700; }
+.brand-mark { width: 30px; height: 30px; flex: 0 0 auto; display: block; object-fit: contain; border-radius: 8px; }
 .brand strong { font-weight: 650; }
 .header-status { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 13px; }
 .status-dot, .large-dot { width: 9px; height: 9px; border-radius: 50%; background: #a8afb2; display: inline-block; }
@@ -1454,3 +1454,12 @@ button.morph-select[hidden]{display:none!important}
 .noise-mode-switch button{min-width:90px;border:0;background:transparent;border-radius:8px}
 .noise-mode-switch button[aria-pressed=true]{background:#245474;color:#d5efff}
 @media(max-width:850px){.noise-reduction-layout{grid-template-columns:1fr}}
+
+/* Shared application overlay contract. */
+:root{--floating-control-layer:1000;--popover-layer:1200}
+#audio-mixer-dock,#program-pip{z-index:var(--floating-control-layer)}
+.update-popover,.layer-context-menu{z-index:var(--popover-layer)}
+#performance-panel{z-index:var(--popover-layer)}
+
+/* A morph owns the complete button surface until its final frame. */
+[data-morph-owned]{opacity:0!important;visibility:hidden!important;transition:none!important}

@@ -2111,9 +2111,9 @@ applyLiveSettingsButton.addEventListener('click', async () => {
   }
 });
 
-goLiveButton.addEventListener('click', async () => {
-  if (applyingStreamSettings) return;
-  const clickedToStop = /^Stop Live$/i.test(goLiveButton.textContent.trim());
+async function toggleBroadcast({expectedStop,confirm=confirmAction,remote=false}={}) {
+  if(applyingStreamSettings||goLiveButton.disabled){if(remote)throw Error('Stream is busy');return;}
+  const clickedToStop = expectedStop??/^Stop Live$/i.test(goLiveButton.textContent.trim());
   // Reconcile with the backend before deciding which confirmation to show.
   // A stopped publisher must not turn a visible Stop button into Connect All.
   const actual = await window.liturgiaStream.getOutputStatus();
@@ -2128,21 +2128,21 @@ goLiveButton.addEventListener('click', async () => {
   renderDestinationCards();
   // If the button's previous label was stale, only refresh it. Never turn
   // a Stop click into a Connect action (or the reverse) without another click.
-  if (clickedToStop !== (activeIds.size > 0)) return;
+  if(clickedToStop!==(activeIds.size>0)){if(remote)throw Error('Stream status changed');return;}
   const remaining = destinations.filter(d => !activeIds.has(d.id));
   if (activeIds.size > 0) {
-    if (!(await confirmAction('Disconnect every streaming destination?', 'Disconnect all'))) return;
+    if (!(await confirm('Disconnect every streaming destination?', 'Disconnect all'))) return;
     try { await window.liturgiaStream.stopBroadcasts(); }
-    catch (error) { streamStatusDetail.textContent = error.message; }
+    catch (error) { streamStatusDetail.textContent = error.message;if(remote)throw error; }
     return;
   }
   let config;
   try { config = await checkLiveReadiness(); }
-  catch (error) { streamStatusDetail.textContent = error.message; return; }
+  catch (error) { streamStatusDetail.textContent = error.message;if(remote)throw error;return; }
   const proposed = remaining.map(d => d.id);
   const ids = proposed;
-  if (!ids.length) return;
-  if (!(await confirmAction('Connect ' + ids.length + ' outgoing feed(s)?' + restreamPreflight(ids), 'Connect selected'))) return;
+  if(!ids.length){if(remote)throw Error('No streaming destinations configured');return;}
+  if (!(await confirm('Connect ' + ids.length + ' outgoing feed(s)?' + restreamPreflight(ids), 'Connect selected'))) return;
   goLiveButton.disabled = true;
   try {
     if(!outputActive)currentOutputConfig = { ...currentOutputConfig, ...(config.output || {}) };
@@ -2157,8 +2157,10 @@ goLiveButton.addEventListener('click', async () => {
     for (const d of remaining) destinationStates.set(d.id, 'offline');
     if (!recordingActive&&![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
     renderDestinationCards();
+    if(remote)throw error;
   } finally { goLiveButton.disabled = false; }
-});
+}
+goLiveButton.addEventListener('click',()=>void toggleBroadcast().catch(e=>streamStatusDetail.textContent=e.message));
 function renderLocalMetrics(status){
   const el=document.getElementById('local-stream-metrics');if(!el)return;
   el.hidden=!outputActive;if(el.hidden){el.textContent='';return;}
@@ -2894,7 +2896,8 @@ function renderMixer(){
  }
 }
 function monitorRequested(){return monitorIds().length>0&&(!!audioEditPreviewId||!!selectedDevices.masterMonitor||audioInputs().some(i=>i.monitor));}
-function offlineMixerWanted(){return audioInputs().length>0&&(mixerOpen||audioEditPreviewId||monitorRequested());}
+let remoteMixerExpires=0;
+function offlineMixerWanted(){return audioInputs().length>0&&(mixerOpen||Date.now()<remoteMixerExpires||audioEditPreviewId||monitorRequested());}
 function reconcileOfflineMonitoring(){if(outputActive||recorderStartPromise||recorderStopPromise||document.getElementById('benchmark-dialog')?.dataset.stage==='running'&&document.getElementById('benchmark-dialog')?.open)return;if(offlineMixerWanted()){if(!outputAudioContext)void startOfflineMixer();}else if(offlineMixContext)releaseOfflineMixer();}
 function releaseOfflineMixer(){const ctx=offlineMixContext;offlineMixContext=null;if(!ctx)return;if(outputAudioContext===ctx){cleanupMixer();outputAudioContext=null;}if(ctx.state!=='closed')void ctx.close().catch(()=>{});}
 async function startOfflineMixer(){if(outputActive||!offlineMixerWanted()||outputAudioContext||recorderStartPromise||recorderStopPromise||document.getElementById('benchmark-dialog')?.dataset.stage==='running'&&document.getElementById('benchmark-dialog')?.open)return;const ctx=new AudioContext({sampleRate:currentOutputConfig.audioSampleRate||48000});offlineMixContext=ctx;outputAudioContext=ctx;try{await ctx.resume();if(offlineMixContext!==ctx||outputActive||!offlineMixerWanted()){if(offlineMixContext===ctx)releaseOfflineMixer();return;}const silent=ctx.createGain();silent.gain.value=0;silent.connect(ctx.destination);await connectMixer(silent);}catch(e){if(offlineMixContext===ctx){releaseOfflineMixer();document.getElementById('audio-message').textContent='Mixer preview unavailable: '+e.message;}}}
@@ -2931,7 +2934,7 @@ function updateMixerMeters(){
  }
 }
 const mixerToggle=document.getElementById('audio-mixer-toggle'),mixerPanel=document.getElementById('audio-mixer-panel');
-window.setInterval(updateMixerMeters,100);
+window.setInterval(updateMixerMeters,100);window.setInterval(()=>{if(remoteMixerExpires&&Date.now()>=remoteMixerExpires){remoteMixerExpires=0;reconcileOfflineMonitoring();}},500);
 let mixerOpen=false;
 const mixerDock=document.getElementById('audio-mixer-dock');
 mixerToggle.innerHTML='<i class="fa-solid fa-sliders" aria-hidden="true"></i>';
@@ -2992,3 +2995,38 @@ perfToggle.onclick=()=>togglePerformance(perfToggle.getAttribute('aria-expanded'
 document.getElementById('performance-close').onclick=()=>togglePerformance(false);
 document.getElementById('performance-export').onclick=async()=>{try{if(await window.liturgiaStream.exportPerformance(perfLocal))perfMessage.textContent='Report exported.';}catch{perfMessage.textContent='Could not export report.';}};
 window.setInterval(()=>void refreshPerformance(),2000);
+
+window.liturgiaStream.onDockRequest?.(async ({id,action,...args})=>{
+ try{
+  let result={ok:true};
+  if((!['status','mixer-status'].includes(action)||action==='mixer-status'&&args.active===true)&&(!selectedInstanceKey||programSocket?.readyState!==WebSocket.OPEN||args.programStreamUrl!==instancesByKey.get(selectedInstanceKey)?.programStreamUrl))throw Error('Worship Program connection changed');
+  const audioSnapshot=()=>[{id:'master',label:'Master',muted:!!selectedDevices.masterMuted,gain:selectedDevices.masterGain??1,monitor:!!selectedDevices.masterMonitor},...audioInputs().map(d=>({id:d.id,label:d.label,muted:!!d.muted,gain:d.gain,monitor:!!d.monitor}))].map(d=>{const meter=d.id==='master'?mixProtection?.meter:mixInputs?.get(d.id)?.meter;return {...d,peakDb:meter?readMixPeak(meter):null};});
+  if(action==='mixer-status'){if(args.active===true){remoteMixerExpires=Date.now()+2500;reconcileOfflineMonitoring();}result={programConnected:!!selectedInstanceKey&&programSocket?.readyState===WebSocket.OPEN,programStreamUrl:instancesByKey.get(selectedInstanceKey)?.programStreamUrl||'',audio:audioSnapshot()};
+  }else if(action==='status'){
+   const actual=await window.liturgiaStream.getOutputStatus();
+   result={programConnected:!!selectedInstanceKey&&programSocket?.readyState===WebSocket.OPEN,programStreamUrl:instancesByKey.get(selectedInstanceKey)?.programStreamUrl||'',broadcastWarning:restreamPreflight(destinations.map(d=>d.id)),live:(actual.sources||[]).some(s=>s.id!==LOCAL_RECORDING_ID),scenes:scenes.map(s=>{const item={id:s.id,name:s.name};if(args.thumbnails===true){try{const c=document.createElement('canvas'),size=logicalSize();c.width=192;c.height=Math.max(1,Math.round(192*size.height/size.width));paintScene(c.getContext('2d'),s);item.thumbnail=c.toDataURL('image/jpeg',.65);}catch(_){}}return item;}),preview:activeSceneId,program:programScene()?.id,destinations:destinations.map(d=>({id:d.id,name:d.name,state:destinationStates.get(d.id)||'offline'})),audio:audioSnapshot()};
+  }else if(action==='monitor'){
+   const master=args.channelId==='master',target=master?selectedDevices:audioInputs().find(d=>d.id===args.channelId);if(!target||typeof args.value!=='boolean')throw Error('Invalid monitor');target[master?'masterMonitor':'monitor']=args.value;updateMixerMonitorNotice();syncMonitoring();await saveDeviceSelections();renderMixer();
+  }else if(action==='edit-fx'){
+   if(args.channelId!=='master'&&!audioInputs().some(d=>d.id===args.channelId))throw Error('Channel unavailable');setMixerOpen(false);document.querySelector('[data-page=audio]').click();window.deviceCards?.edit(args.channelId);
+  }else if(action==='preview-scene'){
+   if(!scenes.some(s=>s.id===args.sceneId))throw Error('Scene unavailable');if(activeSceneId!==args.sceneId)await selectScene(args.sceneId);
+  }else if(action==='take-scene'){
+   if(activeSceneId!==args.sceneId)throw Error('Preview changed');applySceneChangesLive();await persistScenes(true);
+  }else if(action==='mute'||action==='gain'){
+   const master=args.channelId==='master',target=master?selectedDevices:audioInputs().find(d=>d.id===args.channelId);
+   if(!target)throw Error('Channel unavailable');
+   if(action==='mute'){if(typeof args.value!=='boolean')throw Error('Invalid mute');target[master?'masterMuted':'muted']=args.value;}
+   else{if(!Number.isFinite(args.value)||args.value<0||args.value>1)throw Error('Invalid gain');target[master?'masterGain':'gain']=args.value;}
+   updateMixGains();await saveDeviceSelections();renderMixer();
+  }else if(action==='start'||action==='stop'){
+   if(args.confirmed!==true)throw Error('Broadcast confirmation required');
+   await toggleBroadcast({expectedStop:action==='stop',remote:true,confirm:async(message)=>{
+    if(args.programStreamUrl!==instancesByKey.get(selectedInstanceKey)?.programStreamUrl||programSocket?.readyState!==WebSocket.OPEN)throw Error('Worship Program connection changed');
+    if(action==='start'&&(JSON.stringify(args.destinationIds)!==JSON.stringify(destinations.map(d=>d.id))||args.warning!==restreamPreflight(destinations.map(d=>d.id))))throw Error('Destinations changed; confirm again');
+    return true;
+   }});
+  }else throw Error('Unknown command');
+  window.liturgiaStream.dockResult({id,result});
+ }catch(error){window.liturgiaStream.dockResult({id,error:error.message||'Stream action failed'});}
+});

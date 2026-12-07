@@ -3,7 +3,7 @@ const fs=require('fs'),path=require('path');
 const renderer=fs.readFileSync(path.join(__dirname,'../renderer.js'),'utf8');
 
 test('destination startup explicitly starts MediaRecorder after output process begins',()=>{
-  const section=renderer.slice(renderer.indexOf("goLiveButton.addEventListener('click'"),
+  const section=renderer.slice(renderer.indexOf("async function toggleBroadcast("),
     renderer.indexOf("window.liturgiaStream.onOutputStatus("));
   expect(section).toMatch(/await window\.liturgiaStream\.startOutput\(ids\);\s+if \(outputActive && !userStoppingOutput\) await startOutputRecorder\(\);/);
   const single=renderer.slice(renderer.indexOf('async function toggleDestination('),

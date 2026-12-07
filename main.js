@@ -203,7 +203,16 @@ function createWindow() {
   });
 }
 
+const dockPending=new Map();
+ipcMain.on('stream:dock:result',(event,m)=>{if(event.sender!==mainWindow?.webContents)return;const p=dockPending.get(m?.id);if(!p)return;dockPending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(m.error)):p.resolve(m.result);});
+function dockRequest(m){
+ if(!mainWindow||mainWindow.isDestroyed())throw Error('Stream window unavailable');
+ if(m.action==='focus'){mainWindow.show();mainWindow.focus();return {ok:true};}
+
+ return new Promise((resolve,reject)=>{const id=require('crypto').randomUUID(),timer=setTimeout(()=>{dockPending.delete(id);reject(Error('Stream did not respond'));},['start','stop'].includes(m.action)?60000:3500);dockPending.set(id,{resolve:result=>{if(m.action==='edit-fx'){mainWindow.show();mainWindow.focus();}resolve(result);},reject,timer});mainWindow.webContents.send('stream:dock:request',{id,...m});});
+}
 app.whenReady().then(() => {
+  const closeDock=require('./streamDockServer').startStreamDock({appData:app.getPath('appData'),request:dockRequest});app.once('will-quit',closeDock);
   settingsStore = createSettingsStore(app.getPath('userData'), safeStorage);
   if (app.isPackaged && process.platform === 'win32') {
     // Windows applies GPU preference at process startup; this sets it for
