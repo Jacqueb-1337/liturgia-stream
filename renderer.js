@@ -1291,6 +1291,7 @@ let meterFrame = 0;
 async function refreshAudioDevices() {
   if (!navigator.mediaDevices?.enumerateDevices) return;
   const devices = await navigator.mediaDevices.enumerateDevices();
+  renderMonitorOutputs(devices.filter(device=>device.kind==='audiooutput'));
   const microphones = devices.filter((device) => device.kind === 'audioinput');
   const select = document.getElementById('audio-device');
   const previous = select.value || selectedDevices.microphoneId || '';
@@ -1544,7 +1545,7 @@ async function loadEncoderInfo() {
 async function loadStreamConfig() {
   try {
     const config = await refreshDestinationList();
-    selectedDevices = config.devices || selectedDevices;reconcileWirelessAudioSlots();renderMediaDeviceLists();
+    selectedDevices = config.devices || selectedDevices;reconcileWirelessAudioSlots();renderMediaDeviceLists();renderMonitorOutputs();
     void window.wirelessCameras?.initialize();
     const output=config.output||{};setCanvasFormat(output);
     scenes=Array.isArray(config.scenes)?config.scenes.map(s=>isBuiltinScene(s)&&!s.custom?defaultEditableScene(s.id):s):[];
@@ -2811,7 +2812,18 @@ async function removeAudioInput(id){
  detachAudioInput(id);await saveDeviceSelections();renderMediaDeviceLists();
 }
 
-var mixMaster,mixInputs,mixGeneration,mixProtection,mixMasterRack,offlineMixContext;const mixPending=new Map(),mixRetryAt=new Map();
+var mixMaster,mixInputs,mixGeneration,mixProtection,mixMasterRack,offlineMixContext,mixMonitor;
+var monitorDevices=[];
+function monitorIds(){return selectedDevices.monitorOutputIds||[];}
+function renderMonitorOutputs(devices=monitorDevices){
+ monitorDevices=devices;const list=document.getElementById('monitor-output-list');if(!list)return;
+ const selected=new Set(monitorIds()),available=new Map(devices.filter(d=>d.deviceId).map((d,i)=>[d.deviceId,d.label||'Audio output '+(i+1)]));
+ for(const id of selected)if(!available.has(id))available.set(id,'Disconnected output');
+ list.replaceChildren();for(const [id,label]of available){const row=document.createElement('label');row.className='monitor-output-option';const name=document.createElement('span');name.textContent=label;const toggle=document.createElement('input');toggle.type='checkbox';toggle.checked=selected.has(id);toggle.setAttribute('aria-label','Monitor through '+label);toggle.onchange=()=>{const next=new Set(monitorIds());if(toggle.checked){if(next.size>=8){toggle.checked=false;return;}next.add(id);}else next.delete(id);selectedDevices.monitorOutputIds=[...next];syncMonitoring();void saveDeviceSelections();};row.append(name,toggle);list.append(row);}
+ document.getElementById('monitor-output-status').textContent=!available.size?'No outputs found. Refresh devices after granting microphone access.':'Use headphones to prevent microphone feedback. Master monitoring takes precedence over individual channels.';
+}
+function syncMonitoring(){if(!mixMonitor)return;mixMonitor.setTaps(window.streamAudioMonitor.selectedTaps({...selectedDevices,audioInputs:audioInputs()},mixInputs,mixProtection?.meter.node));void mixMonitor.setOutputs(monitorIds());}
+const mixPending=new Map(),mixRetryAt=new Map();
 function createMixMeter(context){
  const node=context.createAnalyser();node.fftSize=2048;
  return {node,buffer:new Float32Array(node.fftSize)};
@@ -2839,21 +2851,21 @@ async function openMixInput(input){
  const context=outputAudioContext,master=mixMaster,generation=mixGeneration;
  const resolved=await resolveAudioInputStream(input.id);if(!resolved)return;const {stream,shared}=resolved;
  const current=audioInputs().find(i=>i.id===input.id);if(generation!==mixGeneration||!current||context!==outputAudioContext||master!==mixMaster||(window.wirelessCameras?.isAudio(input.id)&&window.wirelessCameras.audio(input.id)!==stream)){if(!shared)stream.getTracks().forEach(t=>t.stop());return;}
- let source,gain,meter,rack;try{source=context.createMediaStreamSource(stream);gain=context.createGain();gain.gain.value=current.muted?0:current.gain??1;meter=createMixMeter(context);rack=streamEffectChain.create(context);rack.update(current.effects);source.connect(rack.input);rack.output.connect(gain).connect(meter.node).connect(mixMasterRack.input);mixInputs.set(input.id,{source,gain,stream,shared,meter,rack});mixRetryAt.delete(input.id);}catch(error){source?.disconnect();rack?.dispose();gain?.disconnect();meter?.node.disconnect();if(!shared)stream.getTracks().forEach(t=>t.stop());throw error;}
+ let source,gain,meter,rack;try{source=context.createMediaStreamSource(stream);gain=context.createGain();gain.gain.value=current.muted?0:current.gain??1;meter=createMixMeter(context);rack=streamEffectChain.create(context);rack.update(current.effects);source.connect(rack.input);rack.output.connect(gain).connect(meter.node).connect(mixMasterRack.input);mixInputs.set(input.id,{source,gain,stream,shared,meter,rack});mixRetryAt.delete(input.id);syncMonitoring();}catch(error){source?.disconnect();rack?.dispose();gain?.disconnect();meter?.node.disconnect();if(!shared)stream.getTracks().forEach(t=>t.stop());throw error;}
  for(const t of stream.getAudioTracks())t.addEventListener("ended",()=>{if(mixInputs?.get(input.id)?.stream!==stream)return;detachAudioInput(input.id);mixRetryAt.set(input.id,Date.now()+1000);},{once:true});
 }
 function detachAudioInput(id){
- const entry=mixInputs?.get(id);if(!entry)return;entry.source.disconnect();entry.rack?.dispose();entry.gain.disconnect();entry.meter?.node.disconnect();if(!entry.shared)entry.stream.getTracks().forEach(t=>t.stop());mixInputs.delete(id);
+ const entry=mixInputs?.get(id);if(!entry)return;entry.source.disconnect();entry.rack?.dispose();entry.gain.disconnect();entry.meter?.node.disconnect();if(!entry.shared)entry.stream.getTracks().forEach(t=>t.stop());mixInputs.delete(id);syncMonitoring();
 }
-function cleanupMixer(){mixGeneration=(mixGeneration||0)+1;mixPending.clear();mixRetryAt.clear();for(const id of mixInputs?.keys()||[])detachAudioInput(id);mixMasterRack?.dispose();mixMasterRack=null;mixMaster?.disconnect();mixProtection?.compressor.disconnect();mixProtection?.ceiling.disconnect();mixProtection?.meter.node.disconnect();mixMaster=null;mixProtection=null;}
-async function connectMixer(destination){
- cleanupMixer();mixInputs=new Map();mixMaster=outputAudioContext.createGain();mixMasterRack=streamEffectChain.create(outputAudioContext);mixMasterRack.update(selectedDevices.masterEffects);mixMasterRack.output.connect(mixMaster);mixProtection=connectMixProtection(outputAudioContext,mixMaster,destination);updateMixGains();
+function cleanupMixer(){mixMonitor?.dispose();mixMonitor=null;mixGeneration=(mixGeneration||0)+1;mixPending.clear();mixRetryAt.clear();for(const id of mixInputs?.keys()||[])detachAudioInput(id);mixMasterRack?.dispose();mixMasterRack=null;mixMaster?.disconnect();mixProtection?.compressor.disconnect();mixProtection?.ceiling.disconnect();mixProtection?.meter.node.disconnect();mixMaster=null;mixProtection=null;}
+async function connectMixer(destination,{monitor=true}={}){
+ cleanupMixer();mixInputs=new Map();mixMaster=outputAudioContext.createGain();mixMasterRack=streamEffectChain.create(outputAudioContext);mixMasterRack.update(selectedDevices.masterEffects);mixMasterRack.output.connect(mixMaster);mixProtection=connectMixProtection(outputAudioContext,mixMaster,destination);if(monitor)mixMonitor=window.streamAudioMonitor.create(outputAudioContext,{onError:(id,error)=>{document.getElementById('monitor-output-status').textContent='Monitoring unavailable for '+(monitorDevices.find(d=>d.deviceId===id)?.label||'selected output')+': '+error;}});updateMixGains();syncMonitoring();
  const generation=mixGeneration;for(const input of audioInputs()){if(generation!==mixGeneration)return;try{await attachAudioInput(input);}catch{if(generation===mixGeneration)mixRetryAt.set(input.id,Date.now()+3000);}}
 }
 
 function renderMixer(){
  const box=document.getElementById('audio-mixer-channels');box.replaceChildren();
- const master={label:'Master',gain:selectedDevices.masterGain??1,muted:!!selectedDevices.masterMuted};
+ const master={label:'Master',gain:selectedDevices.masterGain??1,muted:!!selectedDevices.masterMuted,monitor:!!selectedDevices.masterMonitor};
  for(const item of [master,...audioInputs()]){
   const isMaster=item===master,row=document.createElement('div');row.className='mixer-channel';row.dataset.meterId=isMaster?'master':item.id;
   const name=document.createElement('label');name.textContent=item.label;
@@ -2866,7 +2878,7 @@ function renderMixer(){
   mute.onclick=()=>{item.muted=!item.muted;if(isMaster)selectedDevices.masterMuted=item.muted;reflect();updateMixGains();void saveDeviceSelections();};
     const meter=document.createElement('meter');meter.className='mixer-level';meter.min=-60;meter.max=0;meter.low=-36;meter.high=-6;meter.optimum=-18;meter.value=-60;meter.setAttribute('aria-label',item.label+' peak audio level');
   const level=document.createElement('small');level.className='mixer-db';level.textContent='No signal';
-  const fader=document.createElement('div');fader.className='mixer-fader';const ticks=document.createElement('div');ticks.className='mixer-ticks';for(const db of [0,-6,-12,-18,-24,-36,-48,-60]){const tick=document.createElement('span');tick.textContent=db;tick.style.top=(-db/60*100)+'%';ticks.append(tick);}const track=document.createElement('div');track.className='mixer-meter-track';track.append(meter);fader.append(slider,ticks,track);const fx=document.createElement('button');fx.type='button';fx.className='button secondary mixer-fx-link';fx.textContent='FX';fx.setAttribute('aria-label','Edit effects for '+item.label);fx.onclick=()=>{setMixerOpen(false);document.querySelector('[data-page=audio]').click();window.deviceCards?.edit(row.dataset.meterId);};row.append(name,mute,fader,value,level,fx);box.append(row);
+  const fader=document.createElement('div');fader.className='mixer-fader';const ticks=document.createElement('div');ticks.className='mixer-ticks';for(const db of [0,-6,-12,-18,-24,-36,-48,-60]){const tick=document.createElement('span');tick.textContent=db;tick.style.top=(-db/60*100)+'%';ticks.append(tick);}const track=document.createElement('div');track.className='mixer-meter-track';track.append(meter);fader.append(slider,ticks,track);const fx=document.createElement('button');fx.type='button';fx.className='button secondary mixer-fx-link';fx.textContent='FX';fx.setAttribute('aria-label','Edit effects for '+item.label);fx.onclick=()=>{setMixerOpen(false);document.querySelector('[data-page=audio]').click();window.deviceCards?.edit(row.dataset.meterId);};const monitor=document.createElement('button');monitor.type='button';monitor.className='restream-switch mixer-monitor-switch';monitor.setAttribute('role','switch');monitor.setAttribute('aria-label','Monitor '+item.label);monitor.title='Monitor this channel through selected audio outputs';monitor.setAttribute('aria-checked',String(!!item.monitor));monitor.onclick=()=>{if(!monitorIds().length){document.getElementById('audio-message').textContent='Select at least one Monitor output in Audio Devices.';streamStatusDetail.textContent='Select at least one Monitor output in Audio Devices.';return;}item.monitor=!item.monitor;if(isMaster)selectedDevices.masterMonitor=item.monitor;monitor.setAttribute('aria-checked',String(item.monitor));syncMonitoring();void saveDeviceSelections();};const monRow=document.createElement('div');monRow.className='mixer-monitor-row';const monLabel=document.createElement('small');monLabel.textContent='Monitor';monRow.append(monLabel,monitor);row.append(name,mute,fader,value,level,monRow,fx);box.append(row);
  }
 }
 function releaseOfflineMixer(){const ctx=offlineMixContext;offlineMixContext=null;if(!ctx)return;if(outputAudioContext===ctx){cleanupMixer();outputAudioContext=null;}if(ctx.state!=='closed')void ctx.close().catch(()=>{});}
@@ -2884,7 +2896,7 @@ async function recoverMixInputs(){
  }
 }
 window.setInterval(()=>void recoverMixInputs(),2000);
-navigator.mediaDevices?.addEventListener('devicechange',()=>void recoverMixInputs());
+navigator.mediaDevices?.addEventListener('devicechange',()=>{void recoverMixInputs();void refreshAudioDevices().then(syncMonitoring).catch(()=>{});});
 function readMixPeak(meter){
  if(!meter)return -60;
  meter.node.getFloatTimeDomainData(meter.buffer);let peak=0;
