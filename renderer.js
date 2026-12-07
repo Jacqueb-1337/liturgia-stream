@@ -1596,6 +1596,7 @@ document.getElementById('save-quality').addEventListener('click', async () => {
 });
 
 let outputActive = false;
+const LOCAL_RECORDING_ID='__local-recording';let recordingActive=false,recordingBusy=false,recordingFile='';
 let userStoppingOutput = false;
 let applyingStreamSettings = false;
 let outputAudioContext = null;
@@ -1610,6 +1611,11 @@ let outputStartedAt = 0;
 let outputClockTimer = null;
 let currentOutputConfig = { width: 1920, height: 1080, fps: 30, videoBitrateKbps: 6000, audioBitrateKbps: 160, audioSampleRate: 48000 };
 const goLiveButton = document.getElementById('go-live');
+const recordButton=document.getElementById('record-local'),recordingStatus=document.getElementById('recording-status');
+function renderRecordingState(){recordButton.setAttribute('aria-pressed',String(recordingActive));recordButton.setAttribute('aria-label',recordingActive?'Stop local recording':'Start local recording');recordButton.title=recordButton.getAttribute('aria-label');recordButton.disabled=recordingBusy||applyingStreamSettings;}
+void window.liturgiaStream.recordingDirectory().then(p=>document.getElementById('recording-directory').value=p).catch(()=>{});
+document.getElementById('choose-recording-folder').onclick=async()=>{try{const p=await window.liturgiaStream.chooseRecordingDirectory();if(p)document.getElementById('recording-directory').value=p;}catch(e){destinationStatus.textContent=e.message;}};
+recordButton.onclick=async()=>{if(recordingBusy||applyingStreamSettings)return;recordingBusy=true;renderRecordingState();recordingStatus.hidden=false;try{if(recordingActive){recordingStatus.textContent='Finalizing recording…';await window.liturgiaStream.stopRecording();}else{const config=await checkLiveReadiness(true);if(!outputActive){currentOutputConfig={...currentOutputConfig,...config.output};applySceneChangesLive(confirmedScene());outputActive=true;updateProgramReceivers();applyScene();refreshSceneIndicators();}recordingStatus.textContent='Starting local recording…';const result=await window.liturgiaStream.startRecording();recordingFile=result.file;if(outputActive&&!userStoppingOutput)await startOutputRecorder();if(recordingActive)recordingStatus.textContent='Recording to '+recordingFile;}}catch(e){recordingStatus.textContent=e.message;try{const actual=await window.liturgiaStream.getOutputStatus();outputActive=actual.sources.length>0;recordingActive=actual.sources.some(x=>x.id===LOCAL_RECORDING_ID);}catch{} }finally{recordingBusy=false;renderRecordingState();renderAggregateStreamStatus();}};
 const diagnosticSampleButton = document.getElementById('capture-media-diagnostic');
 const diagnosticSampleStatus = document.getElementById('media-diagnostic-status');
 diagnosticSampleButton.addEventListener('click', async () => {
@@ -1836,7 +1842,7 @@ function renderAggregateStreamStatus() {
   const transmitting = active.filter(d => destinationState(d.id) === 'live');
   const pending = active.filter(d => destinationState(d.id) !== 'live');
   if (!active.length) {
-    streamStatusLabel.textContent = 'Not streaming';
+    streamStatusLabel.textContent = recordingActive?'Recording locally':'Not streaming';
     largeStatusDot.classList.remove('live');
   } else if (transmitting.length) {
     streamStatusLabel.textContent = pending.length ? 'Sending data (partial)' : 'Sending data';
@@ -1905,7 +1911,8 @@ function renderLiveDestinations() {
   const anyActive = destinations.some(d => destinationState(d.id) !== 'offline');
   // One active destination means this is a Stop button, never a Connect
   // button. The click handler independently refreshes backend state.
-  goLiveButton.textContent = anyActive ? 'Stop all outputs' : 'Connect & start all';
+  goLiveButton.textContent = anyActive ? 'Stop Live' : 'Go Live';
+  renderRecordingState();
 }
 // The saved GPU choice remains unchanged. Compatibility is selected for this
 // streaming session only, and only after the operator approves the warning.
@@ -1934,7 +1941,7 @@ async function toggleDestination(id) {
     if (outputActive && !userStoppingOutput) await startOutputRecorder();
   } catch (error) {
     destinationStates.set(id, 'offline');
-    if (![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
+    if (!recordingActive&&![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
     destinationStatus.textContent = error.message;
     renderDestinationCards();
   }
@@ -1946,6 +1953,7 @@ document.getElementById('apply-scene-live').addEventListener('click', () => {
 });
 
 async function handleOutputStatus(status) {
+  if(status.sourceId===LOCAL_RECORDING_ID){recordingActive=status.state==='connecting'||status.state==='live';recordingStatus.hidden=false;if(status.file)recordingFile=status.file;if(status.state==='recording-error')recordingStatus.textContent=status.error+(recordingFile?' '+recordingFile:'');else if(status.state==='stopped')recordingStatus.textContent='Saved: '+recordingFile;else recordingStatus.textContent=(status.state==='live'?'Recording':'Starting recording')+(recordingFile?' · '+recordingFile:'…');renderRecordingState();renderAggregateStreamStatus();return;}
   if (status.sourceId) {
     if (status.state === 'reconnecting') destinationErrors.set(status.sourceId, String(status.error || 'Connection interrupted.').replace(/rtmps?:\/\/\S+/gi, '[stream destination]').slice(0, 180));
     if (status.state === 'stopped' || status.state === 'live') destinationErrors.delete(status.sourceId);
@@ -2001,7 +2009,7 @@ async function handleOutputStatus(status) {
   } else if (status.state === 'stopping') {
     streamStatusLabel.textContent = 'Ending stream…';
   } else if (status.state === 'stopped') {
-    outputActive = false;
+    outputActive = false;recordingActive=false;renderRecordingState();
     liveSceneSnapshot = null;
     sceneChangesPending = false;
     document.getElementById('apply-scene-live').hidden = true;
@@ -2047,10 +2055,10 @@ async function stopLiveStream() {
 }
 
 function supportsDirectCapture(o){return o.width<=1920&&o.height<=1920&&o.width*o.height<=2073600&&o.fps<=30&&o.audioSampleRate===48000&&MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.420028,mp4a.40.2');}
-async function checkLiveReadiness() {
+async function checkLiveReadiness(recordOnly=false) {
   const config = await window.liturgiaStream.getConfig();
-  if (!config.destinations?.length) throw new Error('Add at least one stream destination first.');
-  if (!config.destinations.some(d => d.keySaved)) throw new Error('Enter a stream key for a destination first.');
+  if (!recordOnly&&!config.destinations?.length) throw new Error('Add at least one stream destination first.');
+  if (!recordOnly&&!config.destinations.some(d => d.keySaved)) throw new Error('Enter a stream key for a destination first.');
   // Adding an output while already live must not depend on a scene that is
   // only staged in Preview: the existing on-air snapshot remains authoritative.
   if (outputActive && liveSceneSnapshot) return config;
@@ -2091,6 +2099,7 @@ async function startLiveStream(config) {
 }
 
 applyLiveSettingsButton.addEventListener('click', async () => {
+  if(recordingActive){destinationStatus.textContent='Stop local recording before changing encoder settings.';return;}
   if (!outputActive || !pendingSavedStreamConfig || applyingStreamSettings) return;
   const approved = await confirmAction(
     'Applying new encoder settings requires a brief stream disconnect. Reconnect now?',
@@ -2111,7 +2120,7 @@ applyLiveSettingsButton.addEventListener('click', async () => {
   } catch (error) {
     destinationStatus.textContent = `Could not reconnect: ${error.message}`;
     if (!outputActive) {
-      goLiveButton.textContent = 'Connect Stream';
+      goLiveButton.textContent = 'Go Live';
       goLiveButton.disabled = false;
     }
   } finally {
@@ -2123,17 +2132,18 @@ applyLiveSettingsButton.addEventListener('click', async () => {
 
 goLiveButton.addEventListener('click', async () => {
   if (applyingStreamSettings) return;
-  const clickedToStop = /^Stop all outputs$/i.test(goLiveButton.textContent.trim());
+  const clickedToStop = /^Stop Live$/i.test(goLiveButton.textContent.trim());
   // Reconcile with the backend before deciding which confirmation to show.
   // A stopped publisher must not turn a visible Stop button into Connect All.
   const actual = await window.liturgiaStream.getOutputStatus();
-  const activeIds = new Set((actual.sources || []).map(source => source.id));
+  const activeIds = new Set((actual.sources || []).filter(source=>source.id!==LOCAL_RECORDING_ID).map(source => source.id));
+  recordingActive=(actual.sources||[]).some(source=>source.id===LOCAL_RECORDING_ID);
   for (const d of destinations) {
     const source = (actual.sources || []).find(item => item.id === d.id);
     destinationStates.set(d.id, source?.state || 'offline');
     if (source?.state === 'live') destinationErrors.delete(d.id);
   }
-  outputActive = activeIds.size > 0;
+  outputActive = activeIds.size > 0 || recordingActive;
   renderDestinationCards();
   // If the button's previous label was stale, only refresh it. Never turn
   // a Stop click into a Connect action (or the reverse) without another click.
@@ -2141,7 +2151,7 @@ goLiveButton.addEventListener('click', async () => {
   const remaining = destinations.filter(d => !activeIds.has(d.id));
   if (activeIds.size > 0) {
     if (!(await confirmAction('Disconnect every streaming destination?', 'Disconnect all'))) return;
-    try { await stopLiveStream(); }
+    try { await window.liturgiaStream.stopBroadcasts(); }
     catch (error) { streamStatusDetail.textContent = error.message; }
     return;
   }
@@ -2164,7 +2174,7 @@ goLiveButton.addEventListener('click', async () => {
   } catch (error) {
     streamStatusDetail.textContent = error.message;
     for (const d of remaining) destinationStates.set(d.id, 'offline');
-    if (![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
+    if (!recordingActive&&![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
     renderDestinationCards();
   } finally { goLiveButton.disabled = false; }
 });
