@@ -4,7 +4,7 @@ const {createRestreamClient}=require('./restreamAuth');
 const { app, BrowserWindow, ipcMain, session, safeStorage, dialog } = require('electron');
 const { createSettingsStore } = require('./settingsStore');
 const { executableCandidates, probeFirstAvailable, buildRtmpUrl } = require('./ffmpegRuntime');
-const { MultiOutputManager } = require('./multiOutputManager');
+const { MultiOutputManager, RECORDING_ID } = require('./multiOutputManager');
 const { analyzeEncodedSample } = require('./mediaSampleAnalyzer');
 const { createUpdateService } = require('./updateService');
 const { autoUpdater } = require('electron-updater');
@@ -275,6 +275,25 @@ app.whenReady().then(() => {
   bench('sample',()=>benchmarkSession.sample());
   bench('stop-trial',()=>benchmarkSession.stopTrial());
   bench('finish',()=>benchmarkSession.finish());
+  const recordingFolder=async()=> (await settingsStore.load()).recordingDirectory||path.join(app.getPath('videos'),'Liturgia Stream');
+  const record=(name,handler)=>ipcMain.handle('stream:recording:'+name,(event,...args)=>{if(event.sender!==mainWindow?.webContents)throw Error('Unauthorized');return handler(...args);});
+  record('directory',recordingFolder);
+  record('choose-directory',async()=>{const result=await dialog.showOpenDialog(mainWindow,{title:'Choose recording folder',defaultPath:await recordingFolder(),properties:['openDirectory','createDirectory']});if(result.canceled)return null;return settingsStore.saveRecordingDirectory(result.filePaths[0]);});
+  record('start',async()=>{
+    if(benchmarkSession.active||benchmarkSession.trial||liveStartPending)throw Error('Wait for the current output operation to finish.');
+    if(outputManager.targets.has(RECORDING_ID))throw Error('A recording is already running.');
+    liveStartPending=true;
+    try{
+      const directory=await recordingFolder(),config=await settingsStore.load(),runtime=await getEncoderInfo();
+      await fs.promises.mkdir(directory,{recursive:true});await fs.promises.access(directory,fs.constants.W_OK);
+      const timestamp=new Date().toISOString().replace(/[:.]/g,'-');
+      const file=path.join(directory,'Liturgia-'+timestamp+'-'+require('crypto').randomBytes(3).toString('hex')+'.mkv');
+      await outputManager.start({runtime,output:config.output,destinations:[{id:RECORDING_ID,name:'Local recording',outputUrl:file}]});
+      return {file};
+    }finally{liveStartPending=false;}
+  });
+  record('stop',async()=>{if(liveStartPending)throw Error('An output is starting. Try again shortly.');liveStartPending=true;try{await outputManager.stop(RECORDING_ID);}finally{liveStartPending=false;}});
+  record('stop-broadcasts',async()=>{if(liveStartPending)throw Error('An output is starting. Try again shortly.');liveStartPending=true;try{const ids=outputManager.snapshot().sources.filter(s=>s.id!==RECORDING_ID).map(s=>s.id);for(const id of ids)await outputManager.stop(id);restreamMonitor.endFeed();recovery.reset();}finally{liveStartPending=false;}});
   ipcMain.handle('stream:config:get', () => settingsStore.load());
   ipcMain.handle('stream:output:start', async (_event, ids = null) => {
     if(benchmarkSession.active||benchmarkSession.trial||liveStartPending)throw Error('Wait for the benchmark or pending output startup to finish.');liveStartPending=true;
