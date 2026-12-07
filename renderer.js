@@ -1333,15 +1333,6 @@ async function startMicrophoneMeter(deviceId) {
   draw();
 }
 document.getElementById('refresh-audio').addEventListener('click', refreshAudioDevices);
-document.getElementById('enable-audio').addEventListener('click', async () => {
-  try {
-    if(outputActive){document.getElementById('audio-message').textContent='Use the mixer while streaming.';return;}await startMicrophoneMeter(document.getElementById('audio-device').value);
-    await refreshAudioDevices();
-    document.getElementById('audio-message').textContent = 'Microphone is active. Speak to check the level meter.';
-  } catch (error) {
-    document.getElementById('audio-message').textContent = `Microphone access failed: ${error.message}`;
-  }
-});
 const presetOutput = {
   '720p30': { width: 1280, height: 720, fps: 30 },
   '1080p30': { width: 1920, height: 1080, fps: 30 },
@@ -2515,6 +2506,7 @@ function defaultEditableScene(id){
  const camera=id!=='program',program=id!=='camera',layers=[];
  if(camera)layers.push({...newLayer('camera'),id:'builtin-'+id+'-camera',x:0,y:0,width:logicalSize().width,height:logicalSize().height});
  if(program)layers.push({...newLayer('program'),id:'builtin-'+id+'-program',transparent:camera});
+ layers.push({...newLayer('widgets'),id:'builtin-'+id+'-widgets'});
  return {id,name:camera?(program?'Camera + Liturgia':'Camera'):'Liturgia Fullscreen',custom:true,cameraVisible:camera,programVisible:program,layers};
 }
 document.getElementById('reset-builtin-scene').onclick=async()=>{
