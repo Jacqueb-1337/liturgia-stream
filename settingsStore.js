@@ -68,7 +68,12 @@ function normalizeDeviceConfig(d={}){
   result.audioInputs=wirelessAudio.reconcile(normalized,result.wirelessCameras);
   if(!result.audioInputs.some(i=>i.id===result.microphoneId))result.microphoneId=result.audioInputs[0]?.id||'';
  }
- if(Array.isArray(d.monitorOutputIds))result.monitorOutputIds=[...new Set(d.monitorOutputIds.filter(x=>typeof x==='string'&&x.length>0&&x.length<=512))].slice(0,8);
+ // Old versions treated every added monitor output as enabled. Preserve that choice on migration.
+ if(Array.isArray(d.audioOutputs)||Array.isArray(d.monitorOutputIds)){
+  const raw=Array.isArray(d.audioOutputs)?d.audioOutputs:d.monitorOutputIds.map(id=>({id,monitor:true}));
+  const seen=new Set();result.audioOutputs=[];
+  for(const x of raw){if(!x||typeof x.id!=='string'||!x.id||x.id.length>512||seen.has(x.id))continue;seen.add(x.id);result.audioOutputs.push({id:x.id,label:String(x.label||'Audio output').slice(0,120),monitor:x.monitor===true});if(result.audioOutputs.length>=8)break;}
+ }
  if(d.masterMonitor===true)result.masterMonitor=true;
  if(d.masterGain!=null)result.masterGain=gain(d.masterGain);
  if(d.masterEffects)result.masterEffects=normalizeEffects(d.masterEffects);
