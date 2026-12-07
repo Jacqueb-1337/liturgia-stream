@@ -197,6 +197,7 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
   mainWindow.on('closed', () => {
     wirelessServer?.stop();
+    void benchmarkSession?.finish();
     mainWindow = null;
     if (process.platform !== 'darwin') app.quit();
   });
@@ -240,7 +241,7 @@ app.whenReady().then(() => {
     updater: autoUpdater,
     app,
     // Fail closed on unknown/starting/stopping stream states.
-    isStreaming: () => !outputManager || liveStartPending || !!benchmarkSession?.active || !['idle', 'stopped'].includes(outputManager.state),
+    isStreaming: () => !outputManager || liveStartPending || !!benchmarkSession?.active || !!benchmarkSession?.trial || !['idle', 'stopped'].includes(outputManager.state),
     publish: (state) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('stream:update:status', state);
     }
@@ -274,10 +275,9 @@ app.whenReady().then(() => {
   bench('sample',()=>benchmarkSession.sample());
   bench('stop-trial',()=>benchmarkSession.stopTrial());
   bench('finish',()=>benchmarkSession.finish());
-  mainWindow?.webContents?.once('destroyed',()=>void benchmarkSession.finish());
   ipcMain.handle('stream:config:get', () => settingsStore.load());
   ipcMain.handle('stream:output:start', async (_event, ids = null) => {
-    if(benchmarkSession.active||liveStartPending)throw Error('Wait for the benchmark or pending output startup to finish.');liveStartPending=true;
+    if(benchmarkSession.active||benchmarkSession.trial||liveStartPending)throw Error('Wait for the benchmark or pending output startup to finish.');liveStartPending=true;
     try{
     const [destinations, config, runtime] = await Promise.all([
       settingsStore.getDestinationCredentialsByIds(ids),
