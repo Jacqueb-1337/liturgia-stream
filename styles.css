@@ -1285,3 +1285,34 @@ button.fx-add:not(:disabled){transition:background-color 120ms ease;scale:none}b
 .eq-band-toolbar .eq-notch-actions button { display: grid; place-items: center; box-sizing: border-box; width: 28px; height: 28px; min-height: 28px; margin: 0; padding: 0; line-height: 1; }
 .eq-band-toolbar .eq-band-tabs button { height: 28px; min-height: 28px; box-sizing: border-box; }
 .source-add-items .eq-filter-icon { width: 36px; height: 24px; flex: 0 0 36px; color: #badcf3; }
+
+/* Live source meters, active only while the add-input menu is open. */
+.source-add-items .mic-choice-icons{display:flex;align-items:center;gap:9px;flex:none;margin-left:auto}
+.mic-choice-meter{--mic-level:0%;display:block;position:relative;width:7px;height:28px;overflow:hidden;border-radius:4px;background:#11191d;border:1px solid #ffffff12}
+.mic-choice-meter::before{content:'';position:absolute;inset:0;background:linear-gradient(to top,#32bf76 0%,#67cd67 55%,#f5ca50 77%,#ed574e 100%);clip-path:inset(calc(100% - var(--mic-level)) 0 0)}
+.mic-choice-meter.unavailable{opacity:.45;background:#36393b}
+/* One stable strip of destination icons, not an expanding tree. */
+.restream-feed-group{position:relative;isolation:isolate}
+.restream-icon-strip{display:flex;align-items:center;gap:7px;padding:9px 11px;border-top:1px solid var(--border);overflow-x:auto;min-height:48px;box-sizing:border-box;scrollbar-width:thin}
+.restream-connector-icon{position:relative;display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;padding:0;border:1px solid #ffffff1a;border-radius:10px;background:var(--surface-raised);color:var(--connector-color);font-size:21px;cursor:pointer}
+.restream-connector-icon:hover{background:#ffffff16}
+.restream-connector-icon[data-enabled=false]{color:#90979a}
+.restream-connector-dot{position:absolute;right:2px;bottom:2px;width:8px;height:8px;border-radius:50%;border:1px solid #202628;background:#7f898d}
+.restream-connector-icon[data-state=live] .restream-connector-dot{background:#41ce88}
+.restream-connector-icon[data-state=connecting] .restream-connector-dot,.restream-connector-icon[data-state=reconnecting] .restream-connector-dot{background:#efba58}
+.restream-connector-icon[data-state=unconfirmed] .restream-connector-dot{background:#ee9765}
+.restream-empty{color:var(--muted);font-size:11px}
+.restream-connector-overlay{position:absolute;inset:0;background:#202628;border-radius:inherit;z-index:4;overflow:auto;padding:9px 12px;box-sizing:border-box}
+.restream-connector-overlay[hidden]{display:none}
+.restream-connector-overlay>.restream-setup-channel{border:0;background:transparent;box-shadow:none;min-height:100%;padding:0;box-sizing:border-box}
+.restream-connector-overlay .destination-connect{padding:3px 36px 3px 0;min-height:0}
+.restream-connector-overlay .restream-channel-controls{justify-content:flex-end;align-items:center;flex-wrap:wrap}
+.restream-connector-done.button{position:absolute;top:9px;right:10px;width:30px;height:30px;min-height:30px;padding:0;display:grid;place-items:center;border-radius:8px;background:#254939;color:#b6f1d2}
+.restream-live-connector-content{padding:8px;min-width:0}
+.restream-live-connector-content>.live-target-row{border:0;background:transparent;padding:4px;box-shadow:none}
+.restream-live-connector-content .restream-channel-controls{flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.restream-title-fields{display:grid;gap:6px;margin-top:10px}
+.restream-title-fields label{font-size:11px;font-weight:600;color:var(--muted);margin-top:4px}
+#restream-insights .restream-title-fields :is(input,textarea,select){margin:0;min-width:0;border:1px solid var(--border);border-radius:9px;background:#171d20;color:var(--text);padding:10px 12px;font:inherit;outline-offset:2px}
+#restream-insights .restream-title-fields textarea{resize:vertical;min-height:72px}
+.restream-title-fields .button{justify-self:end;margin-top:5px}
