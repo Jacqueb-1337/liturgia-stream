@@ -23,9 +23,19 @@ test('generated TLS chain has exact host SAN and no stored CA private key',async
  expect(await fs.readdir(path.dirname(config.cert))).toHaveLength(3);
  tls.createSecureContext({cert:leaf,key:await fs.readFile(config.key)});
 },15000);
-const waitFor=(ws,event)=>new Promise((resolve,reject)=>{ws.once(event,(...args)=>resolve(args));ws.once('error',reject);});
+const clients=new Set();
+afterEach(()=>{for(const ws of clients){ws.terminate();}clients.clear();});
+function client(url,ca,origin=url){const ws=new WebSocket(url.replace('https','wss')+'/signal',{origin,ca,handshakeTimeout:3000});clients.add(ws);ws.on('error',()=>{});return ws;}
+const waitFor=(ws,event)=>new Promise((resolve,reject)=>{
+ const cleanup=()=>{clearTimeout(timer);ws.off(event,done);ws.off('error',fail);};
+ const done=(...args)=>{cleanup();resolve(args);};
+ const fail=error=>{cleanup();reject(error);};
+ const timer=setTimeout(()=>fail(Error('Timed out waiting for WebSocket '+event)),3500);
+ ws.once(event,done);ws.once('error',fail);
+});
+async function waitUntil(fn){const end=Date.now()+3000;do{const value=fn();if(value)return value;await new Promise(r=>setTimeout(r,20));}while(Date.now()<end);throw Error('Timed out waiting for signaling event');}
 async function join(url,ca,slot){
- const ws=new WebSocket(url.replace('https','wss')+'/signal',{origin:url,ca});
+ const ws=client(url,ca);
  await waitFor(ws,'open');const reply=waitFor(ws,'message');ws.send(JSON.stringify({type:'join',id:slot.id,token:slot.token}));return {ws,reply:JSON.parse((await reply)[0].toString())};
 }
 (addr?test:test.skip)('authenticated local TLS signaling, duplicate rejection, reconnect and revocation',async()=>{
@@ -34,19 +44,20 @@ async function join(url,ca,slot){
  const ca=new crypto.X509Certificate(await fs.readFile(config.ca)).toString(),events=[],server=createWirelessCameraServer({userData:dir,notify:m=>events.push(m),port:0,addresses:()=>[addr]});
  try{
   server.setSlots([a,b]);const {url}=await server.start();
-  const page=await new Promise((resolve,reject)=>https.get(url,{ca},res=>{let body='';res.on('data',x=>body+=x);res.on('end',()=>resolve({status:res.statusCode,body}));}).on('error',reject));
+  const page=await new Promise((resolve,reject)=>{const request=https.get(url,{ca,agent:false},res=>{let body='';res.on('data',x=>body+=x);res.on('end',()=>resolve({status:res.statusCode,body}));res.on('error',reject);});request.setTimeout(3000,()=>request.destroy(Error('HTTPS request timed out')));request.on('error',reject);});
   expect(page.status).toBe(200);expect(page.body).toContain('Connect camera');
+  const wrongOrigin=client(url,ca,'https://untrusted.example');await expect(waitFor(wrongOrigin,'open')).rejects.toThrow();
   const {ws,reply}=await join(url,ca,a);expect(reply.name).toBe(a.name);
-  const rejected=new WebSocket(url.replace('https','wss')+'/signal',{origin:url,ca});
+  const rejected=client(url,ca);
   await waitFor(rejected,'open');const rejectedClosed=waitFor(rejected,'close');rejected.send(JSON.stringify({type:'join',id:a.id,token:a.token}));expect((await rejectedClosed)[0]).toBe(4001);
-  const offer=new Promise(resolve=>{ws.send(JSON.stringify({type:'offer',sdp:'v=0'}));const t=setInterval(()=>{const e=events.find(x=>x.type==='offer');if(e){clearInterval(t);resolve(e);}},10);});
-  const event=await offer;const answer=waitFor(ws,'message');expect(server.signal({id:a.id,session:event.session,type:'answer',sdp:'v=0'})).toBe(true);expect(JSON.parse((await answer)[0].toString()).type).toBe('answer');
+  ws.send(JSON.stringify({type:'offer',sdp:'v=0'}));
+  const event=await waitUntil(()=>events.find(x=>x.type==='offer'));const answer=waitFor(ws,'message');expect(server.signal({id:a.id,session:event.session,type:'answer',sdp:'v=0'})).toBe(true);expect(JSON.parse((await answer)[0].toString()).type).toBe('answer');
   const closed=waitFor(ws,'close');ws.close();await closed;
   await new Promise(r=>setTimeout(r,100));expect(server.status().connected).toEqual([]);
   const second=await join(url,ca,a);expect(second.reply.number).toBe(1);
   const revoked=waitFor(second.ws,'close');server.setSlots([{...a,token:'c'.repeat(64)},b]);expect((await revoked)[0]).toBe(1008);
   expect(server.status().connected).toEqual([]);
- }finally{server.stop();}
+ }finally{for(const ws of clients)ws.terminate();server.stop();}
 },20000);
 
 test('hosted pairing identity remains available during failed registration and recovery',async()=>{
