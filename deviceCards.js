@@ -31,7 +31,7 @@ function refresh(){const list=data(),ids=new Set(list.map(i=>i.id));for(const [i
 function microphoneMenuMeters(){
  let epoch=0,context=null,frame=0,entries=[],rows=new Map();
  const close=()=>{epoch++;cancelAnimationFrame(frame);frame=0;for(const e of entries){e.source.disconnect();if(e.owned)e.stream.getTracks().forEach(t=>t.stop());}entries=[];const old=context;context=null;if(old&&old.state!=='closed')void old.close().catch(()=>{});for(const m of rows.values())m.style.setProperty('--mic-level','0%');};
- const decorate=(button,id,icon)=>{if(id.startsWith('__')||id.startsWith('monitor-output:'))return;const meter=document.createElement('span');meter.className='mic-choice-meter';meter.setAttribute('role','meter');meter.setAttribute('aria-label','Microphone activity');meter.setAttribute('aria-valuemin','-60');meter.setAttribute('aria-valuemax','0');meter.setAttribute('aria-valuenow','-60');const icons=document.createElement('span');icons.className='mic-choice-icons';icons.append(icon,meter);button.append(icons);rows.set(id,meter);};
+ const decorate=(button,id,icon)=>{if(id.startsWith('__')||id.startsWith('monitor-output:'))return;const meter=document.createElement('span');meter.className='mic-choice-meter';meter.setAttribute('role','meter');meter.setAttribute('aria-label','Microphone activity');meter.setAttribute('aria-valuemin','-60');meter.setAttribute('aria-valuemax','0');meter.setAttribute('aria-valuenow','-60');const icons=document.createElement('span');icons.className='mic-choice-icons';icons.append(meter,icon);button.append(icons);rows.set(id,meter);};
  const start=async(menu)=>{
   close();const revision=epoch,valid=()=>revision===epoch&&menu.isOpen();
   try{
