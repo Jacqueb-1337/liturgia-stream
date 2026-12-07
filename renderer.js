@@ -1291,6 +1291,7 @@ let meterFrame = 0;
 async function refreshAudioDevices() {
   if (!navigator.mediaDevices?.enumerateDevices) return;
   const devices = await navigator.mediaDevices.enumerateDevices();
+  renderMonitorOutputs(devices.filter(device=>device.kind==='audiooutput'));
   const microphones = devices.filter((device) => device.kind === 'audioinput');
   const select = document.getElementById('audio-device');
   const previous = select.value || selectedDevices.microphoneId || '';
@@ -1333,15 +1334,6 @@ async function startMicrophoneMeter(deviceId) {
   draw();
 }
 document.getElementById('refresh-audio').addEventListener('click', refreshAudioDevices);
-document.getElementById('enable-audio').addEventListener('click', async () => {
-  try {
-    if(outputActive){document.getElementById('audio-message').textContent='Use the mixer while streaming.';return;}await startMicrophoneMeter(document.getElementById('audio-device').value);
-    await refreshAudioDevices();
-    document.getElementById('audio-message').textContent = 'Microphone is active. Speak to check the level meter.';
-  } catch (error) {
-    document.getElementById('audio-message').textContent = `Microphone access failed: ${error.message}`;
-  }
-});
 const presetOutput = {
   '720p30': { width: 1280, height: 720, fps: 30 },
   '1080p30': { width: 1920, height: 1080, fps: 30 },
@@ -1370,6 +1362,7 @@ function destinationDisplayState(item) { return destinationState(item.id); }
 function destinationDisplayText(item) { return ({reconnecting:'Retrying every 2s',connecting:'Connecting',offline:'Offline',live:'Sending data'})[destinationState(item.id)] || 'Not sending'; }
 function renderDestinationCards() {
   refreshSceneIndicators();
+  if(!destinations.some(d=>d.id==='restream-account')&&restreamGroupCache){for(const c of Object.values(restreamGroupCache))disposeRestreamGroup(c);restreamGroupCache={};}
   const desired=[];
   for (const item of destinations) {
     const tile = document.createElement('div');
@@ -1552,7 +1545,7 @@ async function loadEncoderInfo() {
 async function loadStreamConfig() {
   try {
     const config = await refreshDestinationList();
-    selectedDevices = config.devices || selectedDevices;reconcileWirelessAudioSlots();renderMediaDeviceLists();
+    selectedDevices = config.devices || selectedDevices;reconcileWirelessAudioSlots();renderMediaDeviceLists();renderMonitorOutputs();
     void window.wirelessCameras?.initialize();
     const output=config.output||{};setCanvasFormat(output);
     scenes=Array.isArray(config.scenes)?config.scenes.map(s=>isBuiltinScene(s)&&!s.custom?defaultEditableScene(s.id):s):[];
@@ -1603,6 +1596,7 @@ document.getElementById('save-quality').addEventListener('click', async () => {
 });
 
 let outputActive = false;
+const LOCAL_RECORDING_ID='__local-recording';let recordingActive=false,recordingBusy=false,recordingFile='';
 let userStoppingOutput = false;
 let applyingStreamSettings = false;
 let outputAudioContext = null;
@@ -1617,6 +1611,11 @@ let outputStartedAt = 0;
 let outputClockTimer = null;
 let currentOutputConfig = { width: 1920, height: 1080, fps: 30, videoBitrateKbps: 6000, audioBitrateKbps: 160, audioSampleRate: 48000 };
 const goLiveButton = document.getElementById('go-live');
+const recordButton=document.getElementById('record-local'),recordingStatus=document.getElementById('recording-status');
+function renderRecordingState(){recordButton.setAttribute('aria-pressed',String(recordingActive));recordButton.setAttribute('aria-label',recordingActive?'Stop local recording':'Start local recording');recordButton.title=recordButton.getAttribute('aria-label');recordButton.disabled=recordingBusy||applyingStreamSettings;}
+void window.liturgiaStream.recordingDirectory().then(p=>document.getElementById('recording-directory').value=p).catch(()=>{});
+document.getElementById('choose-recording-folder').onclick=async()=>{try{const p=await window.liturgiaStream.chooseRecordingDirectory();if(p)document.getElementById('recording-directory').value=p;}catch(e){destinationStatus.textContent=e.message;}};
+recordButton.onclick=async()=>{if(recordingBusy||applyingStreamSettings)return;recordingBusy=true;renderRecordingState();recordingStatus.hidden=false;try{if(recordingActive){recordingStatus.textContent='Finalizing recording…';await window.liturgiaStream.stopRecording();}else{const config=await checkLiveReadiness(true);if(!outputActive){currentOutputConfig={...currentOutputConfig,...config.output};applySceneChangesLive(confirmedScene());outputActive=true;updateProgramReceivers();applyScene();refreshSceneIndicators();}recordingStatus.textContent='Starting local recording…';const result=await window.liturgiaStream.startRecording();recordingFile=result.file;if(outputActive&&!userStoppingOutput)await startOutputRecorder();if(recordingActive)recordingStatus.textContent='Recording to '+recordingFile;}}catch(e){recordingStatus.textContent=e.message;try{const actual=await window.liturgiaStream.getOutputStatus();outputActive=actual.sources.length>0;recordingActive=actual.sources.some(x=>x.id===LOCAL_RECORDING_ID);}catch{} }finally{recordingBusy=false;renderRecordingState();renderAggregateStreamStatus();}};
 const diagnosticSampleButton = document.getElementById('capture-media-diagnostic');
 const diagnosticSampleStatus = document.getElementById('media-diagnostic-status');
 diagnosticSampleButton.addEventListener('click', async () => {
@@ -1843,7 +1842,7 @@ function renderAggregateStreamStatus() {
   const transmitting = active.filter(d => destinationState(d.id) === 'live');
   const pending = active.filter(d => destinationState(d.id) !== 'live');
   if (!active.length) {
-    streamStatusLabel.textContent = 'Not streaming';
+    streamStatusLabel.textContent = recordingActive?'Recording locally':'Not streaming';
     largeStatusDot.classList.remove('live');
   } else if (transmitting.length) {
     streamStatusLabel.textContent = pending.length ? 'Sending data (partial)' : 'Sending data';
@@ -1912,7 +1911,8 @@ function renderLiveDestinations() {
   const anyActive = destinations.some(d => destinationState(d.id) !== 'offline');
   // One active destination means this is a Stop button, never a Connect
   // button. The click handler independently refreshes backend state.
-  goLiveButton.textContent = anyActive ? 'Stop all outputs' : 'Connect & start all';
+  goLiveButton.textContent = anyActive ? 'Stop Live' : 'Go Live';
+  renderRecordingState();
 }
 // The saved GPU choice remains unchanged. Compatibility is selected for this
 // streaming session only, and only after the operator approves the warning.
@@ -1941,7 +1941,7 @@ async function toggleDestination(id) {
     if (outputActive && !userStoppingOutput) await startOutputRecorder();
   } catch (error) {
     destinationStates.set(id, 'offline');
-    if (![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
+    if (!recordingActive&&![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
     destinationStatus.textContent = error.message;
     renderDestinationCards();
   }
@@ -1953,6 +1953,7 @@ document.getElementById('apply-scene-live').addEventListener('click', () => {
 });
 
 async function handleOutputStatus(status) {
+  if(status.sourceId===LOCAL_RECORDING_ID){recordingActive=status.state==='connecting'||status.state==='live';recordingStatus.hidden=false;if(status.file)recordingFile=status.file;if(status.state==='recording-error')recordingStatus.textContent=status.error+(recordingFile?' '+recordingFile:'');else if(status.state==='stopped')recordingStatus.textContent='Saved: '+recordingFile;else recordingStatus.textContent=(status.state==='live'?'Recording':'Starting recording')+(recordingFile?' · '+recordingFile:'…');renderRecordingState();renderAggregateStreamStatus();return;}
   if (status.sourceId) {
     if (status.state === 'reconnecting') destinationErrors.set(status.sourceId, String(status.error || 'Connection interrupted.').replace(/rtmps?:\/\/\S+/gi, '[stream destination]').slice(0, 180));
     if (status.state === 'stopped' || status.state === 'live') destinationErrors.delete(status.sourceId);
@@ -2008,7 +2009,7 @@ async function handleOutputStatus(status) {
   } else if (status.state === 'stopping') {
     streamStatusLabel.textContent = 'Ending stream…';
   } else if (status.state === 'stopped') {
-    outputActive = false;
+    outputActive = false;recordingActive=false;renderRecordingState();
     liveSceneSnapshot = null;
     sceneChangesPending = false;
     document.getElementById('apply-scene-live').hidden = true;
@@ -2054,10 +2055,10 @@ async function stopLiveStream() {
 }
 
 function supportsDirectCapture(o){return o.width<=1920&&o.height<=1920&&o.width*o.height<=2073600&&o.fps<=30&&o.audioSampleRate===48000&&MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.420028,mp4a.40.2');}
-async function checkLiveReadiness() {
+async function checkLiveReadiness(recordOnly=false) {
   const config = await window.liturgiaStream.getConfig();
-  if (!config.destinations?.length) throw new Error('Add at least one stream destination first.');
-  if (!config.destinations.some(d => d.keySaved)) throw new Error('Enter a stream key for a destination first.');
+  if (!recordOnly&&!config.destinations?.length) throw new Error('Add at least one stream destination first.');
+  if (!recordOnly&&!config.destinations.some(d => d.keySaved)) throw new Error('Enter a stream key for a destination first.');
   // Adding an output while already live must not depend on a scene that is
   // only staged in Preview: the existing on-air snapshot remains authoritative.
   if (outputActive && liveSceneSnapshot) return config;
@@ -2098,6 +2099,7 @@ async function startLiveStream(config) {
 }
 
 applyLiveSettingsButton.addEventListener('click', async () => {
+  if(recordingActive){destinationStatus.textContent='Stop local recording before changing encoder settings.';return;}
   if (!outputActive || !pendingSavedStreamConfig || applyingStreamSettings) return;
   const approved = await confirmAction(
     'Applying new encoder settings requires a brief stream disconnect. Reconnect now?',
@@ -2118,7 +2120,7 @@ applyLiveSettingsButton.addEventListener('click', async () => {
   } catch (error) {
     destinationStatus.textContent = `Could not reconnect: ${error.message}`;
     if (!outputActive) {
-      goLiveButton.textContent = 'Connect Stream';
+      goLiveButton.textContent = 'Go Live';
       goLiveButton.disabled = false;
     }
   } finally {
@@ -2130,17 +2132,18 @@ applyLiveSettingsButton.addEventListener('click', async () => {
 
 goLiveButton.addEventListener('click', async () => {
   if (applyingStreamSettings) return;
-  const clickedToStop = /^Stop all outputs$/i.test(goLiveButton.textContent.trim());
+  const clickedToStop = /^Stop Live$/i.test(goLiveButton.textContent.trim());
   // Reconcile with the backend before deciding which confirmation to show.
   // A stopped publisher must not turn a visible Stop button into Connect All.
   const actual = await window.liturgiaStream.getOutputStatus();
-  const activeIds = new Set((actual.sources || []).map(source => source.id));
+  const activeIds = new Set((actual.sources || []).filter(source=>source.id!==LOCAL_RECORDING_ID).map(source => source.id));
+  recordingActive=(actual.sources||[]).some(source=>source.id===LOCAL_RECORDING_ID);
   for (const d of destinations) {
     const source = (actual.sources || []).find(item => item.id === d.id);
     destinationStates.set(d.id, source?.state || 'offline');
     if (source?.state === 'live') destinationErrors.delete(d.id);
   }
-  outputActive = activeIds.size > 0;
+  outputActive = activeIds.size > 0 || recordingActive;
   renderDestinationCards();
   // If the button's previous label was stale, only refresh it. Never turn
   // a Stop click into a Connect action (or the reverse) without another click.
@@ -2148,7 +2151,7 @@ goLiveButton.addEventListener('click', async () => {
   const remaining = destinations.filter(d => !activeIds.has(d.id));
   if (activeIds.size > 0) {
     if (!(await confirmAction('Disconnect every streaming destination?', 'Disconnect all'))) return;
-    try { await stopLiveStream(); }
+    try { await window.liturgiaStream.stopBroadcasts(); }
     catch (error) { streamStatusDetail.textContent = error.message; }
     return;
   }
@@ -2171,7 +2174,7 @@ goLiveButton.addEventListener('click', async () => {
   } catch (error) {
     streamStatusDetail.textContent = error.message;
     for (const d of remaining) destinationStates.set(d.id, 'offline');
-    if (![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
+    if (!recordingActive&&![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
     renderDestinationCards();
   } finally { goLiveButton.disabled = false; }
 });
@@ -2351,21 +2354,93 @@ async function refreshRestreamHealth(){
   }catch{restreamHealth={...restreamHealth,error:'Restream health check unavailable.',stream:false,chat:false};}
   finally{restreamRefreshPending=false;renderDestinationCards();}
 }
-var restreamExpanded,restreamGroupCache;
+var restreamGroupCache;
+function restreamPlatformIcon(platform){
+ const p=String(platform||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ if(p.includes('youtube'))return ['fa-brands fa-youtube','#ff5353'];
+ if(p.includes('facebook'))return ['fa-brands fa-facebook','#6ca9ff'];
+ if(p.includes('twitch'))return ['fa-brands fa-twitch','#b38aff'];
+ if(p.includes('linkedin'))return ['fa-brands fa-linkedin','#66a8e8'];
+ if(p.includes('instagram'))return ['fa-brands fa-instagram','#f28eb9'];
+ if(p.includes('tiktok'))return ['fa-brands fa-tiktok','#e5e5e5'];
+ if(p==='x'||p.includes('twitter'))return ['fa-brands fa-x-twitter','#e5e5e5'];
+ if(p.includes('kick'))return ['fa-solid fa-k','#74d968'];
+ if(p.includes('rumble'))return ['fa-solid fa-circle-play','#9ed56d'];
+ return ['fa-solid fa-tower-broadcast','#9fc8ec'];
+}
+function closeRestreamSetup(c,immediate=false){
+ if(!c.selected)return;
+ const entry=c.buttons.get(c.selected),overlay=c.overlay;
+ c.animation?.cancel();c.animation=null;const revision=++c.revision;
+ const r=c.group.getBoundingClientRect(),b=entry?.button.getBoundingClientRect();
+ const finish=()=>{if(c.revision!==revision)return;overlay.hidden=true;overlay.style.clipPath='';overlay.replaceChildren();c.selected=null;c.detailSignature=null;c.header.inert=false;c.strip.inert=false;entry?.button.setAttribute('aria-expanded','false');};
+ if(immediate||!b||matchMedia('(prefers-reduced-motion: reduce)').matches||document.hidden){finish();return;}
+ const to='inset('+Math.max(0,b.top-r.top)+'px '+Math.max(0,r.right-b.right)+'px '+Math.max(0,r.bottom-b.bottom)+'px '+Math.max(0,b.left-r.left)+'px round 12px)';
+ overlay.inert=true;const start=getComputedStyle(overlay).clipPath;
+ c.animation=overlay.animate([{clipPath:start==='none'?'inset(0px round 12px)':start},{clipPath:to}],{duration:320,easing:'cubic-bezier(.25,.8,.25,1)',fill:'forwards'});
+ c.animation.finished.then(finish).catch(()=>{});if(overlay.contains(document.activeElement)){c.strip.inert=false;entry.button.focus({preventScroll:true});c.strip.inert=true;}
+}
+function openRestreamSetup(c,entry){
+ if(c.selected)closeRestreamSetup(c,true);
+ c.selected=entry.id;c.detailSignature=null;c.header.inert=true;c.strip.inert=true;entry.button.setAttribute('aria-expanded','true');
+ c.overlay.hidden=false;c.overlay.inert=false;refreshRestreamConnector(c,entry);
+ const r=c.group.getBoundingClientRect(),b=entry.button.getBoundingClientRect(),revision=++c.revision;
+ const from='inset('+Math.max(0,b.top-r.top)+'px '+Math.max(0,r.right-b.right)+'px '+Math.max(0,r.bottom-b.bottom)+'px '+Math.max(0,b.left-r.left)+'px round 12px)';
+ const finish=()=>{if(c.revision===revision){c.animation=null;c.overlay.style.clipPath='';c.overlay.querySelector('.restream-connector-done')?.focus({preventScroll:true});}};
+ if(matchMedia('(prefers-reduced-motion: reduce)').matches||document.hidden){finish();return;}
+ c.animation=c.overlay.animate([{clipPath:from},{clipPath:'inset(0px round 12px)'}],{duration:360,easing:'cubic-bezier(.2,.85,.25,1)',fill:'forwards'});
+ c.animation.finished.then(()=>{if(c.revision===revision)c.animation?.cancel();finish();}).catch(()=>{});
+}
+function refreshRestreamConnector(c,entry){
+ const channel=entry.channel,signature=JSON.stringify([channel,restreamChannelState(channel),restreamChannelBusy.has(channel.id),!!restreamHealth.error,restreamHealth.recovery?.[channel.id]]);
+ if(entry.detailSignature===signature&&c.live||!c.live&&c.detailSignature===signature)return;
+ entry.detailSignature=signature;if(!c.live)c.detailSignature=signature;
+ const panel=c.live?entry.content:c.overlay,focused=[...panel.querySelectorAll('button')].indexOf(document.activeElement);
+ const row=makeRestreamChannel(channel,c.live);
+ if(!c.live){const done=document.createElement('button');done.type='button';done.className='button secondary restream-connector-done';done.setAttribute('aria-label','Done editing connection');done.innerHTML='<i class="fa-solid fa-check" aria-hidden="true"></i>';done.onclick=()=>closeRestreamSetup(c);panel.replaceChildren(row,done);}else panel.replaceChildren(row);
+ if(focused>=0)panel.querySelectorAll('button')[focused]?.focus({preventScroll:true});
+}
+function disposeRestreamGroup(c){if(!c)return;closeRestreamSetup(c,true);for(const e of c.buttons.values())e.menu?.destroy();c.observer?.disconnect();c.abort.abort();}
 function groupRestream(parent,live){
-  restreamExpanded ||= {live:true,setup:true};
-  const key=live?'live':'setup';restreamGroupCache ||= {};const cached=restreamGroupCache[key];
-  if(cached){parent.classList.add('restream-feed-header');if(cached.headerSignature!==parent.outerHTML){cached.headerSignature=parent.outerHTML;cached.group.firstElementChild.replaceWith(parent);}cached.summary.textContent='Connections ('+restreamHealth.channels.length+')';const signature=JSON.stringify(restreamHealth.channels.map(c=>[c.id,c.displayName,c.platform,c.active,c.expired,restreamChannelState(c),c.viewers,restreamChannelBusy.has(c.id),!!restreamHealth.error,restreamHealth.recovery?.[c.id]]));if(signature!==cached.signature){const rows=restreamHealth.channels.map(c=>makeRestreamChannel(c,live));if(!rows.length){const empty=document.createElement("small");empty.dataset.id="empty";empty.textContent="No connected channels found";rows.push(empty);}window.streamMotion.syncList(cached.children,rows);cached.signature=signature;}return cached.group;}
-  const group=document.createElement('div');
-  group.dataset.id="restream-account";group.className=(live?'live-target-row restream-feed-live':'destination-tile restream-feed-setup')+' restream-feed-group';parent.classList.add('restream-feed-header');
-  const details=document.createElement('details');details.className='restream-connections';details.open=restreamExpanded[key];
-  const summary=document.createElement('summary');
-  summary.textContent='Connections ('+restreamHealth.channels.length+')';
-  summary.addEventListener('click',()=>{restreamExpanded[key]=!details.open;});details.addEventListener('motion-intent',e=>{restreamExpanded[key]=e.detail;});
-  const children=document.createElement('div');children.className='restream-connection-list';
-  const initial=restreamHealth.channels.map(c=>makeRestreamChannel(c,live));
-  if(!restreamHealth.channels.length){const empty=document.createElement("small");empty.dataset.id="empty";empty.textContent="No connected channels found";initial.push(empty);}
-  window.streamMotion.syncList(children,initial);details.append(summary,children);group.append(parent,details);restreamGroupCache[key]={group,summary,children,signature:null,headerSignature:parent.outerHTML};return group;
+ const key=live?'live':'setup';restreamGroupCache||={};let c=restreamGroupCache[key];
+ parent.classList.add('restream-feed-header');
+ if(!c){
+  const group=document.createElement('div');group.dataset.id='restream-account';group.className=(live?'live-target-row restream-feed-live':'destination-tile restream-feed-setup')+' restream-feed-group';
+  const strip=document.createElement('div');strip.className='restream-icon-strip';strip.setAttribute('aria-label','Restream destinations');
+  const overlay=document.createElement('div');overlay.className='restream-connector-overlay';overlay.hidden=true;overlay.inert=true;
+  group.append(parent,strip,overlay);
+  c={live,group,strip,overlay,header:parent,headerSignature:parent.outerHTML,buttons:new Map(),selected:null,revision:0,abort:new AbortController()};
+  restreamGroupCache[key]=c;
+  const page=document.getElementById(live?'page-live':'page-stream');
+  c.observer=new MutationObserver(()=>{if(!page.classList.contains('active')){closeRestreamSetup(c,true);for(const e of c.buttons.values())e.menu?.close(true);}});
+  c.observer.observe(page,{attributes:true,attributeFilter:['class']});
+  document.addEventListener('keydown',e=>{if(!live&&c.selected&&e.key==='Escape'){e.preventDefault();closeRestreamSetup(c);}},{signal:c.abort.signal});
+ }else if(c.headerSignature!==parent.outerHTML){
+  parent.inert=!!c.selected;c.header.replaceWith(parent);c.header=parent;c.headerSignature=parent.outerHTML;
+ }
+ const ids=new Set(restreamHealth.channels.map(x=>String(x.id)));
+ for(const [id,e] of c.buttons)if(!ids.has(id)){if(c.selected===id)closeRestreamSetup(c,true);e.menu?.destroy();e.button.remove();c.buttons.delete(id);}
+ c.strip.querySelector('.restream-empty')?.remove();
+ let cursor=c.strip.firstElementChild;
+ for(const channel of restreamHealth.channels){
+  const id=String(channel.id);let e=c.buttons.get(id);const [iconClass,color]=restreamPlatformIcon(channel.platform);
+  if(!e){
+   const button=document.createElement('button');button.type='button';button.className='restream-connector-icon';button.dataset.channelId=id;button.setAttribute('aria-expanded','false');const glyph=document.createElement('i');glyph.setAttribute('aria-hidden','true');const dot=document.createElement('span');dot.className='restream-connector-dot';button.append(glyph,dot);e={id,button,glyph,channel};c.buttons.set(id,e);
+   button.onclick=()=>{
+    if(live){
+     for(const other of c.buttons.values())if(other!==e)other.menu?.close(true);
+     if(!e.menu){e.content=document.createElement('div');e.content.className='restream-live-connector-content';refreshRestreamConnector(c,e);e.menu=window.createSourceAddMenu(e.button,()=>{},{id:'restream-live-'+crypto.randomUUID(),label:restreamChannelLabel(e.channel),content:e.content,manual:true,width:290,iconClass:e.glyph.className});}
+     e.menu.open();
+    }else openRestreamSetup(c,e);
+   };
+  }
+  e.channel=channel;e.glyph.className=iconClass;e.button.style.setProperty('--connector-color',color);
+  const [state,label]=restreamChannelState(channel);e.button.dataset.state=state;e.button.dataset.enabled=String(channel.active===true);e.button.title=restreamChannelLabel(channel)+' · '+label;e.button.setAttribute('aria-label',e.button.title);
+  if(e.button!==cursor)c.strip.insertBefore(e.button,cursor);cursor=e.button.nextElementSibling;
+  if(live&&e.menu)refreshRestreamConnector(c,e);else if(!live&&c.selected===id)refreshRestreamConnector(c,e);
+ }
+ if(!ids.size){const empty=document.createElement('small');empty.className='restream-empty';empty.textContent='No connected destinations';c.strip.append(empty);}
+ return c.group;
 }
 function makeRestreamChannel(c,live) {
   const row=document.createElement("div");row.dataset.id=String(c.id);row.className=live?'live-target-row restream-channel-row':'destination-tile restream-setup-channel';
@@ -2380,7 +2455,7 @@ function makeRestreamChannel(c,live) {
   toggle.setAttribute('aria-label',toggle.title+' '+name.textContent);
   toggle.onclick=()=>void toggleRestreamChannel(c);
   const controls=document.createElement('div');controls.className='restream-channel-controls';row.append(action,controls);
-  if(!live && /^facebook$/i.test(c.platform||'')){
+  if(/^facebook$/i.test(c.platform||'')){
     row.classList.add('restream-setup-channel');
     const privacy=document.createElement('button');
     privacy.type='button';privacy.className='button secondary restream-privacy';
@@ -2515,6 +2590,7 @@ function defaultEditableScene(id){
  const camera=id!=='program',program=id!=='camera',layers=[];
  if(camera)layers.push({...newLayer('camera'),id:'builtin-'+id+'-camera',x:0,y:0,width:logicalSize().width,height:logicalSize().height});
  if(program)layers.push({...newLayer('program'),id:'builtin-'+id+'-program',transparent:camera});
+ layers.push({...newLayer('widgets'),id:'builtin-'+id+'-widgets'});
  return {id,name:camera?(program?'Camera + Liturgia':'Camera'):'Liturgia Fullscreen',custom:true,cameraVisible:camera,programVisible:program,layers};
 }
 document.getElementById('reset-builtin-scene').onclick=async()=>{
@@ -2746,7 +2822,30 @@ async function removeAudioInput(id){
  detachAudioInput(id);await saveDeviceSelections();renderMediaDeviceLists();
 }
 
-var mixMaster,mixInputs,mixGeneration,mixProtection,mixMasterRack,offlineMixContext;const mixPending=new Map(),mixRetryAt=new Map();
+var mixMaster,mixInputs,mixGeneration,mixProtection,mixMasterRack,offlineMixContext,mixMonitor;
+var monitorDevices=[];
+function monitorIds(){return selectedDevices.monitorOutputIds||[];}
+async function addMonitorOutput(id){
+ if(!id||!monitorDevices.some(d=>d.deviceId===id)||monitorIds().includes(id))return;
+ if(monitorIds().length>=8){document.getElementById('monitor-output-status').textContent='Maximum eight monitor outputs.';return;}
+ selectedDevices.monitorOutputIds=[...monitorIds(),id];renderMonitorOutputs();syncMonitoring();await saveDeviceSelections();
+}
+async function removeMonitorOutput(id){
+ selectedDevices.monitorOutputIds=monitorIds().filter(x=>x!==id);renderMonitorOutputs();syncMonitoring();await saveDeviceSelections();
+}
+function renderMonitorOutputs(devices=monitorDevices){
+ monitorDevices=devices;const list=document.getElementById('monitor-output-list');if(!list)return;
+ const selected=monitorIds(),available=new Map(devices.filter(d=>d.deviceId).map((d,i)=>[d.deviceId,d.label||'Audio output '+(i+1)]));
+ list.replaceChildren();
+ for(const id of selected){
+  const row=document.createElement('div');row.className='monitor-output-option';row.dataset.id=id;
+  const glyph=document.createElement('i');glyph.className='fa-solid fa-headphones';glyph.setAttribute('aria-hidden','true');
+  const name=document.createElement('span');name.textContent=available.get(id)||'Disconnected output';const remove=document.createElement('button');remove.type='button';remove.className='button secondary monitor-remove';remove.setAttribute('aria-label','Remove monitor output '+name.textContent);remove.title='Remove monitor output';remove.innerHTML='<i class="fa-solid fa-trash-can" aria-hidden="true"></i>';remove.onclick=()=>void removeMonitorOutput(id);row.append(glyph,name,remove);list.append(row);
+ }
+ document.getElementById('monitor-output-status').textContent=!selected.length?'Use the + button to add headphones or speakers as monitor outputs.':'Use headphones to prevent microphone feedback. Master monitoring takes precedence over individual channels.';
+}
+function syncMonitoring(){if(!mixMonitor)return;mixMonitor.setTaps(window.streamAudioMonitor.selectedTaps({...selectedDevices,audioInputs:audioInputs()},mixInputs,mixProtection?.meter.node));void mixMonitor.setOutputs(monitorIds());}
+const mixPending=new Map(),mixRetryAt=new Map();
 function createMixMeter(context){
  const node=context.createAnalyser();node.fftSize=2048;
  return {node,buffer:new Float32Array(node.fftSize)};
@@ -2774,21 +2873,21 @@ async function openMixInput(input){
  const context=outputAudioContext,master=mixMaster,generation=mixGeneration;
  const resolved=await resolveAudioInputStream(input.id);if(!resolved)return;const {stream,shared}=resolved;
  const current=audioInputs().find(i=>i.id===input.id);if(generation!==mixGeneration||!current||context!==outputAudioContext||master!==mixMaster||(window.wirelessCameras?.isAudio(input.id)&&window.wirelessCameras.audio(input.id)!==stream)){if(!shared)stream.getTracks().forEach(t=>t.stop());return;}
- let source,gain,meter,rack;try{source=context.createMediaStreamSource(stream);gain=context.createGain();gain.gain.value=current.muted?0:current.gain??1;meter=createMixMeter(context);rack=streamEffectChain.create(context);rack.update(current.effects);source.connect(rack.input);rack.output.connect(gain).connect(meter.node).connect(mixMasterRack.input);mixInputs.set(input.id,{source,gain,stream,shared,meter,rack});mixRetryAt.delete(input.id);}catch(error){source?.disconnect();rack?.dispose();gain?.disconnect();meter?.node.disconnect();if(!shared)stream.getTracks().forEach(t=>t.stop());throw error;}
+ let source,gain,meter,rack;try{source=context.createMediaStreamSource(stream);gain=context.createGain();gain.gain.value=current.muted?0:current.gain??1;meter=createMixMeter(context);rack=streamEffectChain.create(context);rack.update(current.effects);source.connect(rack.input);rack.output.connect(gain).connect(meter.node).connect(mixMasterRack.input);mixInputs.set(input.id,{source,gain,stream,shared,meter,rack});mixRetryAt.delete(input.id);syncMonitoring();}catch(error){source?.disconnect();rack?.dispose();gain?.disconnect();meter?.node.disconnect();if(!shared)stream.getTracks().forEach(t=>t.stop());throw error;}
  for(const t of stream.getAudioTracks())t.addEventListener("ended",()=>{if(mixInputs?.get(input.id)?.stream!==stream)return;detachAudioInput(input.id);mixRetryAt.set(input.id,Date.now()+1000);},{once:true});
 }
 function detachAudioInput(id){
- const entry=mixInputs?.get(id);if(!entry)return;entry.source.disconnect();entry.rack?.dispose();entry.gain.disconnect();entry.meter?.node.disconnect();if(!entry.shared)entry.stream.getTracks().forEach(t=>t.stop());mixInputs.delete(id);
+ const entry=mixInputs?.get(id);if(!entry)return;entry.source.disconnect();entry.rack?.dispose();entry.gain.disconnect();entry.meter?.node.disconnect();if(!entry.shared)entry.stream.getTracks().forEach(t=>t.stop());mixInputs.delete(id);syncMonitoring();
 }
-function cleanupMixer(){mixGeneration=(mixGeneration||0)+1;mixPending.clear();mixRetryAt.clear();for(const id of mixInputs?.keys()||[])detachAudioInput(id);mixMasterRack?.dispose();mixMasterRack=null;mixMaster?.disconnect();mixProtection?.compressor.disconnect();mixProtection?.ceiling.disconnect();mixProtection?.meter.node.disconnect();mixMaster=null;mixProtection=null;}
-async function connectMixer(destination){
- cleanupMixer();mixInputs=new Map();mixMaster=outputAudioContext.createGain();mixMasterRack=streamEffectChain.create(outputAudioContext);mixMasterRack.update(selectedDevices.masterEffects);mixMasterRack.output.connect(mixMaster);mixProtection=connectMixProtection(outputAudioContext,mixMaster,destination);updateMixGains();
+function cleanupMixer(){mixMonitor?.dispose();mixMonitor=null;mixGeneration=(mixGeneration||0)+1;mixPending.clear();mixRetryAt.clear();for(const id of mixInputs?.keys()||[])detachAudioInput(id);mixMasterRack?.dispose();mixMasterRack=null;mixMaster?.disconnect();mixProtection?.compressor.disconnect();mixProtection?.ceiling.disconnect();mixProtection?.meter.node.disconnect();mixMaster=null;mixProtection=null;}
+async function connectMixer(destination,{monitor=true}={}){
+ cleanupMixer();mixInputs=new Map();mixMaster=outputAudioContext.createGain();mixMasterRack=streamEffectChain.create(outputAudioContext);mixMasterRack.update(selectedDevices.masterEffects);mixMasterRack.output.connect(mixMaster);mixProtection=connectMixProtection(outputAudioContext,mixMaster,destination);if(monitor)mixMonitor=window.streamAudioMonitor.create(outputAudioContext,{onError:(id,error)=>{document.getElementById('monitor-output-status').textContent='Monitoring unavailable for '+(monitorDevices.find(d=>d.deviceId===id)?.label||'selected output')+': '+error;}});updateMixGains();syncMonitoring();
  const generation=mixGeneration;for(const input of audioInputs()){if(generation!==mixGeneration)return;try{await attachAudioInput(input);}catch{if(generation===mixGeneration)mixRetryAt.set(input.id,Date.now()+3000);}}
 }
 
 function renderMixer(){
  const box=document.getElementById('audio-mixer-channels');box.replaceChildren();
- const master={label:'Master',gain:selectedDevices.masterGain??1,muted:!!selectedDevices.masterMuted};
+ const master={label:'Master',gain:selectedDevices.masterGain??1,muted:!!selectedDevices.masterMuted,monitor:!!selectedDevices.masterMonitor};
  for(const item of [master,...audioInputs()]){
   const isMaster=item===master,row=document.createElement('div');row.className='mixer-channel';row.dataset.meterId=isMaster?'master':item.id;
   const name=document.createElement('label');name.textContent=item.label;
@@ -2801,7 +2900,7 @@ function renderMixer(){
   mute.onclick=()=>{item.muted=!item.muted;if(isMaster)selectedDevices.masterMuted=item.muted;reflect();updateMixGains();void saveDeviceSelections();};
     const meter=document.createElement('meter');meter.className='mixer-level';meter.min=-60;meter.max=0;meter.low=-36;meter.high=-6;meter.optimum=-18;meter.value=-60;meter.setAttribute('aria-label',item.label+' peak audio level');
   const level=document.createElement('small');level.className='mixer-db';level.textContent='No signal';
-  const fader=document.createElement('div');fader.className='mixer-fader';const ticks=document.createElement('div');ticks.className='mixer-ticks';for(const db of [0,-6,-12,-18,-24,-36,-48,-60]){const tick=document.createElement('span');tick.textContent=db;tick.style.top=(-db/60*100)+'%';ticks.append(tick);}const track=document.createElement('div');track.className='mixer-meter-track';track.append(meter);fader.append(slider,ticks,track);const fx=document.createElement('button');fx.type='button';fx.className='button secondary mixer-fx-link';fx.textContent='FX';fx.setAttribute('aria-label','Edit effects for '+item.label);fx.onclick=()=>{setMixerOpen(false);document.querySelector('[data-page=audio]').click();window.deviceCards?.edit(row.dataset.meterId);};row.append(name,mute,fader,value,level,fx);box.append(row);
+  const fader=document.createElement('div');fader.className='mixer-fader';const ticks=document.createElement('div');ticks.className='mixer-ticks';for(const db of [0,-6,-12,-18,-24,-36,-48,-60]){const tick=document.createElement('span');tick.textContent=db;tick.style.top=(-db/60*100)+'%';ticks.append(tick);}const track=document.createElement('div');track.className='mixer-meter-track';track.append(meter);fader.append(slider,ticks,track);const fx=document.createElement('button');fx.type='button';fx.className='button secondary mixer-fx-link';fx.textContent='FX';fx.setAttribute('aria-label','Edit effects for '+item.label);fx.onclick=()=>{setMixerOpen(false);document.querySelector('[data-page=audio]').click();window.deviceCards?.edit(row.dataset.meterId);};const monitor=document.createElement('button');monitor.type='button';monitor.className='restream-switch mixer-monitor-switch';monitor.setAttribute('role','switch');monitor.setAttribute('aria-label','Monitor '+item.label);monitor.title='Monitor this channel through selected audio outputs';monitor.setAttribute('aria-checked',String(!!item.monitor));monitor.onclick=()=>{if(!monitorIds().length){document.getElementById('audio-message').textContent='Select at least one Monitor output in Audio Devices.';streamStatusDetail.textContent='Select at least one Monitor output in Audio Devices.';return;}item.monitor=!item.monitor;if(isMaster)selectedDevices.masterMonitor=item.monitor;monitor.setAttribute('aria-checked',String(item.monitor));syncMonitoring();void saveDeviceSelections();};const monRow=document.createElement('div');monRow.className='mixer-monitor-row';const monLabel=document.createElement('small');monLabel.textContent='Monitor';monRow.append(monLabel,monitor);row.append(name,mute,fader,value,level,monRow,fx);box.append(row);
  }
 }
 function releaseOfflineMixer(){const ctx=offlineMixContext;offlineMixContext=null;if(!ctx)return;if(outputAudioContext===ctx){cleanupMixer();outputAudioContext=null;}if(ctx.state!=='closed')void ctx.close().catch(()=>{});}
@@ -2819,7 +2918,7 @@ async function recoverMixInputs(){
  }
 }
 window.setInterval(()=>void recoverMixInputs(),2000);
-navigator.mediaDevices?.addEventListener('devicechange',()=>void recoverMixInputs());
+navigator.mediaDevices?.addEventListener('devicechange',()=>{void recoverMixInputs();void refreshAudioDevices().then(syncMonitoring).catch(()=>{});});
 function readMixPeak(meter){
  if(!meter)return -60;
  meter.node.getFloatTimeDomainData(meter.buffer);let peak=0;

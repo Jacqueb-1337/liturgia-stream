@@ -31,7 +31,22 @@
  function addOptions(select){for(const s of slots())select.add(new Option(label(s),s.id));}
  function make(tag,text){const el=document.createElement(tag);if(text)el.textContent=text;return el;}
  function field(form,name,value='',type='text'){const l=make('label',name),input=make('input');input.type=type;input.value=value;input.required=true;l.append(input);form.append(l);return input;}
- function modal(title){const d=make('dialog'),f=make('form'),head=make('h2',title),error=make('p');d.className='wireless-camera-dialog';error.className='helper';f.append(head);d.append(f);document.body.append(d);d.addEventListener('close',()=>d.remove());d.showModal();return {d,f,error,actions:(submit,handler)=>{const row=make('div'),cancel=make('button','Close'),ok=make('button',submit);cancel.type='button';cancel.className='button secondary';cancel.onclick=()=>d.close();ok.className='button primary';row.className='destination-edit-actions';row.append(cancel,ok);f.append(error,row);f.onsubmit=async e=>{e.preventDefault();ok.disabled=true;try{await handler();d.close();}catch(e){error.textContent=e.message;}finally{ok.disabled=false;}};}};}
+ function modal(title){
+  const d=make('dialog'),f=make('form'),head=make('header'),heading=make('h2',title),error=make('p'),closeButton=make('button');
+  d.className='wireless-camera-dialog';heading.id='wireless-dialog-'+crypto.randomUUID();d.setAttribute('aria-labelledby',heading.id);
+  head.className='wireless-dialog-header';const emblem=make('span');emblem.className='wireless-dialog-emblem';emblem.innerHTML='<i class="fa-solid fa-video" aria-hidden="true"></i>';
+  closeButton.type='button';closeButton.className='button secondary wireless-dialog-close';closeButton.setAttribute('aria-label','Close dialog');closeButton.innerHTML='<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+  const close=()=>window.streamMotion.closeDialog(d);closeButton.onclick=close;
+  error.className='wireless-dialog-error';error.setAttribute('role','alert');head.append(emblem,heading,closeButton);f.append(head);d.append(f);document.body.append(d);
+  // The shared close animation uses the real dialog after close(). Remove it
+  // only after that animation restores the element.
+  d.addEventListener('close',()=>{const remove=()=>{if(!d.open)d.remove();};if(d.classList.contains('motion-dialog-exit')){const observer=new MutationObserver(()=>{if(!d.classList.contains('motion-dialog-exit')){observer.disconnect();remove();}});observer.observe(d,{attributes:true,attributeFilter:['class']});setTimeout(()=>{observer.disconnect();remove();},500);}else remove();});
+  return {d,f,error,actions:(submit,handler)=>{
+   const row=make('div'),cancel=make('button',submit==='Done'?'Close':'Cancel'),ok=make('button',submit);cancel.type='button';cancel.className='button secondary';cancel.onclick=close;ok.type='submit';ok.className='button primary';row.className='wireless-dialog-actions';row.append(cancel,ok);f.append(error,row);
+   f.onsubmit=async e=>{e.preventDefault();ok.disabled=true;error.textContent='';try{await handler();close();}catch(e){error.textContent=e.message;}finally{ok.disabled=false;}};
+   window.streamMotion.openDialog(d);
+  }};
+ }
  function token(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');}
  async function edit(id){
   const existing=find(id),{f,actions}=modal(existing?'Edit wireless camera':'Add wireless camera');
@@ -72,7 +87,7 @@
   const input=make('input');input.readOnly=true;input.hidden=true;input.setAttribute('aria-label','Pairing URL');f.append(input);
   const copy=make('button','Copy pairing link');copy.type='button';copy.className='button secondary';copy.disabled=true;copy.onclick=()=>{input.focus();input.select();if(document.execCommand('copy'))message('Pairing link copied.');};f.append(copy);
   const retry=make('button','Retry connection');retry.type='button';retry.className='button secondary';f.append(retry);
-  const setup=make('button','Configure HTTPS');setup.type='button';setup.className='button secondary';setup.hidden=true;setup.onclick=()=>{d.close();void configure().catch(e=>message(e.message));};f.append(setup);
+  const setup=make('button','Configure HTTPS');setup.type='button';setup.className='button secondary';setup.hidden=true;setup.onclick=()=>{window.streamMotion.closeDialog(d);void configure().catch(e=>message(e.message));};f.append(setup);
   const trust=make('div');trust.hidden=true;f.append(trust);
   actions('Done',async()=>{});
   let timer,busy=false,generatedUrl='',qrError='',lastError='',qrInFlight=false;

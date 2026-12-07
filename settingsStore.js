@@ -31,7 +31,16 @@ function standardLayer(id, type, name, transparent = false) {
 
 function configuredScenes(stored) {
   const scenes = Array.isArray(stored.scenes) ? stored.scenes : DEFAULT_CONFIG.scenes;
-  if (scenes.some(s => s.id === 'camera-program' && s.custom)) return scenes;
+  const withDefaultWidgets = list => list.map(scene => {
+    if (!['camera','camera-program','program'].includes(scene.id)||!scene.custom||!Array.isArray(scene.layers)||scene.layers.some(l=>l.type==='widgets')) return scene;
+    // Upgrade only the exact stock layer IDs; preserve edited/custom layouts.
+    const stock=scene.id==='camera-program'?[['builtin-cp-camera','builtin-cp-program'],['builtin-camera-program-camera','builtin-camera-program-program']]:[['builtin-'+scene.id+'-'+(scene.id==='camera'?'camera':'program')]];
+    if(!stock.some(ids=>ids.length===scene.layers.length&&ids.every((id,i)=>scene.layers[i].id===id)))return scene;
+    const full=scene.layers[0],layer=standardLayer('builtin-'+scene.id+'-widgets','widgets','Worship Widgets',true);
+    if(full.x===0&&full.y===0&&full.width>0&&full.height>0){layer.width=full.width;layer.height=full.height;}
+    return {...scene,layers:[...scene.layers,layer]};
+  });
+  if (scenes.some(s => s.id === 'camera-program' && s.custom)) return withDefaultWidgets(scenes);
   const custom = scenes.find(s => s.custom && s.name === 'Custom Scene 1' &&
     s.layers?.some(layer => layer.type === 'camera') && s.layers?.some(layer => layer.type === 'program'));
   const cameraProgram = {
@@ -44,7 +53,7 @@ function configuredScenes(stored) {
       standardLayer('builtin-cp-program', 'program', 'Liturgia Program', true)
     ]
   };
-  return scenes.map(scene => scene.id === 'camera-program' ? cameraProgram : scene);
+  return withDefaultWidgets(scenes.map(scene => scene.id === 'camera-program' ? cameraProgram : scene));
 }
 
 function normalizeDeviceConfig(d={}){
@@ -55,10 +64,12 @@ function normalizeDeviceConfig(d={}){
  const gain=x=>Number.isFinite(Number(x))?Math.max(0,Math.min(1,Number(x))):1;
  if(Array.isArray(d.audioInputs)||result.wirelessCameras?.length||wirelessAudio.isAudio(result.microphoneId)){
   const inputs=Array.isArray(d.audioInputs)?d.audioInputs:result.microphoneId&&!wirelessAudio.isAudio(result.microphoneId)?[{id:result.microphoneId,label:'Microphone',gain:1,muted:false}]:[];
-  const normalized=inputs.filter(x=>x?.id).map(x=>({id:String(x.id).slice(0,512),label:String(x.label||'Microphone').slice(0,120),gain:gain(x.gain),muted:x.muted===true,...(x.effects?{effects:normalizeEffects(x.effects)}:{})}));
+  const normalized=inputs.filter(x=>x?.id).map(x=>({id:String(x.id).slice(0,512),label:String(x.label||'Microphone').slice(0,120),gain:gain(x.gain),muted:x.muted===true,...(x.monitor===true?{monitor:true}:{}),...(x.effects?{effects:normalizeEffects(x.effects)}:{})}));
   result.audioInputs=wirelessAudio.reconcile(normalized,result.wirelessCameras);
   if(!result.audioInputs.some(i=>i.id===result.microphoneId))result.microphoneId=result.audioInputs[0]?.id||'';
  }
+ if(Array.isArray(d.monitorOutputIds))result.monitorOutputIds=[...new Set(d.monitorOutputIds.filter(x=>typeof x==='string'&&x.length>0&&x.length<=512))].slice(0,8);
+ if(d.masterMonitor===true)result.masterMonitor=true;
  if(d.masterGain!=null)result.masterGain=gain(d.masterGain);
  if(d.masterEffects)result.masterEffects=normalizeEffects(d.masterEffects);
  if(d.masterMuted!=null)result.masterMuted=d.masterMuted===true;
@@ -112,6 +123,7 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
         destination,
         destinations: savedDestinations(stored).map(publicDestination),
         output: { ...DEFAULT_CONFIG.output, ...(stored.output || {}), encoderPreference: normalizedEncoderChoice(stored.output?.encoderPreference), renderingGpuPreference: normalizedRenderingGpu(stored.output?.renderingGpuPreference) },
+        recordingDirectory: typeof stored.recordingDirectory==='string'?stored.recordingDirectory:'',
         restreamAutoRestore: stored.restreamAutoRestore===true,
         devices: normalizeDeviceConfig(stored.devices),
         scenes: configuredScenes(stored),
@@ -194,6 +206,11 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
       const previous=await readRaw();
       await writeRaw({...previous,restreamAutoRestore:enabled});
       return enabled;
+    },
+
+    async saveRecordingDirectory(directory) {
+      if(typeof directory!=='string'||!path.isAbsolute(directory))throw Error('Choose a local recording folder.');
+      const previous=await readRaw();await writeRaw({...previous,recordingDirectory:directory});return directory;
     },
 
     async saveOutput(output) {

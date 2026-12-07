@@ -10,7 +10,7 @@ const fs=require('fs/promises'),os=require('os'),path=require('path'),crypto=req
 const {createLocalCertificate,inspectCertificate}=require('../wirelessCameraTls');
 const {createWirelessCameraServer}=require('../wirelessCameraServer');
 const {WebSocket}=require('ws');
-const addr=Object.values(os.networkInterfaces()).flat().find(a=>a.family==='IPv4'&&!a.internal)?.address;
+const addr='127.0.0.1';
 let dir;
 beforeEach(async()=>{dir=await fs.mkdtemp(path.join(os.tmpdir(),'wireless-test-'));});
 afterEach(async()=>{await fs.rm(dir,{recursive:true,force:true});});
@@ -31,7 +31,7 @@ async function join(url,ca,slot){
 (addr?test:test.skip)('authenticated local TLS signaling, duplicate rejection, reconnect and revocation',async()=>{
  const config={host:addr,bind:addr,...await createLocalCertificate(dir,addr)};
  await fs.writeFile(path.join(dir,'wireless-camera-tls.json'),JSON.stringify(config));
- const ca=new crypto.X509Certificate(await fs.readFile(config.ca)).toString(),events=[],server=createWirelessCameraServer({userData:dir,notify:m=>events.push(m)});
+ const ca=new crypto.X509Certificate(await fs.readFile(config.ca)).toString(),events=[],server=createWirelessCameraServer({userData:dir,notify:m=>events.push(m),port:0,addresses:()=>[addr]});
  try{
   server.setSlots([a,b]);const {url}=await server.start();
   const page=await new Promise((resolve,reject)=>https.get(url,{ca},res=>{let body='';res.on('data',x=>body+=x);res.on('end',()=>resolve({status:res.statusCode,body}));}).on('error',reject));

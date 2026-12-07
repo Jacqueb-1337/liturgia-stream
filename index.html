@@ -68,12 +68,12 @@
           <div class="card service-card">
             <p class="eyebrow">STREAM STATUS</p>
             <div class="offline-state" id="stream-status"><span class="large-dot"></span><span id="stream-status-label">Not streaming</span></div>
-            <button class="button primary wide" id="go-live">Connect &amp; Start All</button>
+            <div class="live-split-button"><button class="button primary" id="go-live">Go Live</button><button type="button" class="button primary" id="record-local" title="Start local recording" aria-label="Start local recording" aria-pressed="false"><span class="record-indicator" aria-hidden="true"></span></button></div><p id="recording-status" class="helper recording-status" role="status" hidden></p>
             <button class="button secondary wide" id="apply-scene-live" hidden>Go Live with Changes</button>
             <p id="restream-live-health" class="restream-health" role="status" hidden></p>
             <div id="live-target-statuses" class="live-target-statuses"></div>
             <p class="helper" id="stream-status-detail">Choose a destination and devices, then go live.</p>
-            <div id="local-stream-metrics" class="helper" hidden aria-label="Local encoder and publisher statistics"></div><section id="restream-insights" hidden><details open><summary>Audience and stream health</summary><div id="restream-metrics"></div><canvas id="restream-viewer-chart" width="640" height="140" aria-label="Viewer history"></canvas><p id="restream-ingest"></p></details><details><summary>Stream titles</summary><select id="restream-title-target" aria-label="Destination"></select><input id="restream-title" placeholder="Stream title" maxlength="300"><textarea id="restream-description" placeholder="Description (optional)"></textarea><button id="restream-title-save" class="button secondary">Update title</button></details><details><summary>Live chat</summary><div id="restream-chat-list" role="log"></div><div class="restream-controls"><button id="restream-chat-reply" class="button secondary">Open chat to reply</button><button id="restream-overlay-clear" class="button secondary">Hide on-air comment</button></div></details><details><summary>Post-stream reports</summary><button id="restream-report-refresh" class="button secondary">Load reports</button><select id="restream-report-event" aria-label="Completed broadcast"></select><div id="restream-report"></div></details><p id="restream-insights-status" role="status"></p></section><p class="stream-elapsed" id="stream-elapsed" hidden>Duration 00:00:00</p>
+            <div id="local-stream-metrics" class="helper" hidden aria-label="Local encoder and publisher statistics"></div><section id="restream-insights" hidden><details open><summary>Audience and stream health</summary><div id="restream-metrics"></div><canvas id="restream-viewer-chart" width="640" height="140" aria-label="Viewer history"></canvas><p id="restream-ingest"></p></details><details class="restream-title-editor"><summary>Stream titles</summary><div class="restream-title-fields"><label for="restream-title-target">Destination</label><select id="restream-title-target"></select><label for="restream-title">Title</label><input id="restream-title" placeholder="Enter a stream title" maxlength="300"><label for="restream-description">Description <small>(optional)</small></label><textarea id="restream-description" rows="3" placeholder="Add a description"></textarea><button id="restream-title-save" class="button secondary">Update title</button></div></details><details><summary>Live chat</summary><div id="restream-chat-list" role="log"></div><div class="restream-controls"><button id="restream-chat-reply" class="button secondary">Open chat to reply</button><button id="restream-overlay-clear" class="button secondary">Hide on-air comment</button></div></details><details><summary>Post-stream reports</summary><button id="restream-report-refresh" class="button secondary">Load reports</button><select id="restream-report-event" aria-label="Completed broadcast"></select><div id="restream-report"></div></details><p id="restream-insights-status" role="status"></p></section><p class="stream-elapsed" id="stream-elapsed" hidden>Duration 00:00:00</p>
             <details class="stream-diagnostic-panel">
               <summary>Playback diagnostics</summary>
               <p class="helper">Record 12 seconds of the real encoded program locally for playback troubleshooting. Includes video and audio. Nothing is uploaded.</p>
@@ -179,7 +179,7 @@
 
     <section class="page" id="page-audio">
       <div class="page-heading"><div><p class="eyebrow">INPUTS</p><h1>Audio Devices</h1><p class="muted">Choose a microphone. If none is selected, Liturgia streams with silent audio.</p></div><button class="button secondary" id="refresh-audio">Refresh devices</button></div>
-      <div class="device-toolbar"><span>Added audio inputs</span><button id="add-audio-device" class="source-add-trigger" aria-label="Add audio device"><i class="fa-solid fa-plus"></i></button></div><div class="device-test-tools"><p id="audio-message" class="helper">Allow microphone access to list available devices.</p><button class="button secondary" id="enable-audio">Check microphone access</button><div class="meter" aria-label="Microphone test level"><span id="audio-level"></span></div></div><div hidden><select id="audio-device"><option value="">No microphone selected</option></select></div><div id="audio-input-list" class="device-grid"></div><div id="audio-effects-storage" hidden><div id="audio-effects-rack"></div></div>
+      <div class="device-toolbar"><span>Added audio devices</span><button id="add-audio-device" class="source-add-trigger" aria-label="Add audio device"><i class="fa-solid fa-plus"></i></button></div><div class="device-test-tools"><p id="audio-message" class="helper">Allow microphone access to list available devices.</p><div class="meter" aria-label="Microphone test level"><span id="audio-level"></span></div></div><div hidden><select id="audio-device"><option value="">No microphone selected</option></select></div><section class="monitor-output-panel"><div class="monitor-output-heading"><strong><i class="fa-solid fa-headphones" aria-hidden="true"></i> Monitor outputs</strong><small>Add headphones or speakers from the + menu to use with mixer monitor switches.</small></div><div id="monitor-output-list"></div><p id="monitor-output-status" class="helper" role="status"></p></section><div id="audio-input-list" class="device-grid"></div><div id="audio-effects-storage" hidden><div id="audio-effects-rack"></div></div>
     </section>
 
     <section class="page" id="page-stream">
@@ -187,6 +187,7 @@
       <div id="restream-recovery-settings" class="device-card" hidden><label><input type="checkbox" id="restream-auto-restore"> Automatically restore interrupted destinations</label><p class="helper">After reauthorization, retry an enabled destination without restarting the shared stream. You can also retry it manually.</p></div><p id="restream-setup-health" class="restream-health" role="status" hidden></p>
       <div id="destination-cards" class="destination-grid" aria-label="Streaming destinations"></div>
       <p id="destination-status" class="helper" role="status">Add a destination to begin.</p>
+      <div class="device-card form-card quality-panel"><h2>Local recording</h2><p class="helper">Record the shared program to an MKV file with its existing video and audio quality. Recording does not require a streaming destination.</p><label for="recording-directory">Recording folder</label><div class="recording-folder-row"><input id="recording-directory" readonly aria-label="Recording folder"><button type="button" id="choose-recording-folder" class="button secondary">Browse</button></div></div>
       <div class="device-card form-card quality-panel">
         <h2>Shared stream quality</h2>
         <p class="helper">All connected destinations share one local H.264/AAC encode. The per-platform publishers remux without encoding a second copy.</p>
@@ -197,11 +198,53 @@
         <div class="inline-fields"><div><label for="rendering-gpu">Stream interface &amp; preview GPU (Windows)</label><select id="rendering-gpu"><option value="system">Windows default</option><option value="integrated">Power saving · integrated GPU</option><option value="dedicated">High performance · dedicated GPU</option></select></div></div>
         <p class="helper">Windows controls the interface GPU separately from FFmpeg. GPU rendering preference applies to the installed app after restart; the npm development build does not change shared Electron settings.</p>
         <details class="encoder-details"><summary>Advanced encoder details</summary><p id="encoder-info" class="helper">Checking FFmpeg encoders…</p></details>
-        <button class="button primary" id="save-quality">Save shared quality</button>
+        <button class="button primary" id="save-quality">Save shared quality</button> <button type="button" class="button secondary" id="open-benchmark"><i class="fa-solid fa-gauge-high"></i> Automatic benchmark</button>
         <button class="button secondary apply-live-settings" id="apply-live-settings" hidden>Apply quality to active stream (reconnect)</button>
       </div>
     </section>
   </main><section id="performance-panel" class="card" hidden aria-label="Performance diagnostics"><div class="performance-heading"><strong>Performance diagnostics</strong><button id="performance-close" class="button secondary">Close</button></div><div id="performance-values" role="status"></div><button class="button secondary" id="performance-export">Export report</button><p id="performance-message" class="helper"></p></section><div id="audio-mixer-dock"><section id="audio-mixer-panel" class="card" hidden><div class="dock-heading"><span>AUDIO MIXER</span></div><div id="audio-mixer-channels"></div></section><button class="button secondary" id="audio-mixer-toggle" aria-expanded="false"><i class="fa-solid fa-sliders"></i> Audio mixer</button></div>
+  <dialog id="benchmark-dialog" class="wireless-camera-dialog benchmark-dialog" aria-labelledby="benchmark-heading" data-stage="setup">
+    <header class="benchmark-header"><span class="wireless-dialog-emblem"><i class="fa-solid fa-gauge-high" aria-hidden="true"></i></span><div><h2 id="benchmark-heading">Stream benchmark</h2><p>Find the best settings for this computer.</p></div><span class="benchmark-stage-label" id="benchmark-stage-label">1 / 3</span></header>
+    <div class="benchmark-body">
+      <section id="benchmark-setup" class="benchmark-view">
+        <h3>Quality preferences</h3>
+        <p class="benchmark-intro">Choose what matters most. We'll test your current scene locally, without broadcasting.</p>
+        <div class="benchmark-preferences">
+          <label><span><i class="fa-solid fa-microchip"></i> CPU usage</span><select id="benchmark-cpu"><option value="low">Low</option><option value="balanced" selected>Balanced</option><option value="high">High allowed</option></select></label>
+          <label><span><i class="fa-solid fa-memory"></i> Memory usage</span><select id="benchmark-ram"><option value="low">Low</option><option value="balanced" selected>Balanced</option><option value="high">High allowed</option></select></label>
+          <label><span><i class="fa-solid fa-wifi"></i> Connection quality</span><select id="benchmark-network"><option value="low">Slow / unstable</option><option value="medium" selected>Medium</option><option value="high">Fast / stable</option></select></label>
+          <label><span><i class="fa-solid fa-film"></i> Video priority</span><select id="benchmark-quality"><option value="stability">Stability</option><option value="balanced" selected>Balanced</option><option value="quality">Image quality</option></select></label>
+        </div>
+        <h3>Test options</h3>
+        <div class="benchmark-options">
+          <label class="benchmark-option"><span><strong>All outgoing feeds</strong><small>Simulate the destinations you have configured.</small></span><input id="benchmark-multi" type="checkbox" class="benchmark-toggle" checked></label>
+          <label class="benchmark-option"><span><strong>Measure upload speed</strong><small>Send up to 30 MB of synthetic data to Liturgia.</small></span><input id="benchmark-upload" type="checkbox" class="benchmark-toggle" checked></label>
+          <label class="benchmark-speed"><span>Known upload speed <small>Optional, Mbps</small></span><input id="benchmark-mbps" type="number" min="0.1" max="10000" step=".1" placeholder="Estimate"></label>
+        </div>
+      </section>
+      <section id="benchmark-running" class="benchmark-view" hidden>
+        <div class="benchmark-run-heading"><div class="benchmark-run-icon"><i class="fa-solid fa-gauge-high" aria-hidden="true"></i></div><h3 id="benchmark-run-title">Preparing test</h3><p id="benchmark-profile">Checking your computer</p></div>
+        <div class="benchmark-progress-row"><progress id="benchmark-progress" max="100" value="0" aria-label="Benchmark progress"></progress><span id="benchmark-percent">0%</span></div>
+        <div class="benchmark-metrics">
+          <div><small>CPU</small><strong id="benchmark-live-cpu">—</strong></div>
+          <div><small>Memory</small><strong id="benchmark-live-ram">—</strong></div>
+          <div><small>Render FPS</small><strong id="benchmark-live-fps">—</strong></div>
+          <div><small>Discarded</small><strong id="benchmark-live-drops">—</strong></div>
+        </div>
+        <p class="benchmark-local-note"><i class="fa-solid fa-shield-halved"></i> Local test only. No video or audio is broadcast.</p>
+      </section>
+      <section id="benchmark-summary" class="benchmark-view" hidden>
+        <div class="benchmark-result-heading"><span id="benchmark-result-icon" class="benchmark-result-icon"><i class="fa-solid fa-check"></i></span><div><h3 id="benchmark-result-title">Recommended settings</h3><p id="benchmark-result-subtitle">Validated against your preferences.</p></div></div>
+        <div id="benchmark-recommendation" class="benchmark-recommendation" hidden>
+          <div class="benchmark-result-profile"><strong id="benchmark-result-resolution">—</strong><span id="benchmark-result-encoder">—</span></div>
+          <div class="benchmark-metrics"><div><small>Frame rate</small><strong id="benchmark-result-fps">—</strong></div><div><small>Video bitrate</small><strong id="benchmark-result-bitrate">—</strong></div><div><small>Peak CPU</small><strong id="benchmark-result-cpu">—</strong></div><div><small>App memory</small><strong id="benchmark-result-ram">—</strong></div></div>
+        </div>
+      </section>
+      <p id="benchmark-status" class="benchmark-status" role="status"></p>
+      <details id="benchmark-details" class="benchmark-details" hidden><summary>Test details <span id="benchmark-detail-count"></span></summary><div id="benchmark-results" role="log"></div></details>
+    </div>
+    <footer class="benchmark-footer"><span id="benchmark-footer-note">Your settings won't change until you apply them.</span><div><button type="button" id="benchmark-cancel" class="button secondary">Close</button><button type="button" id="benchmark-start" class="button primary">Run benchmark</button><button type="button" id="benchmark-apply" class="button primary" hidden>Apply settings</button></div></footer>
+  </dialog>
   <dialog id="offline-program-dialog" class="program-layer-dialog" aria-labelledby="offline-program-title">
     <header class="program-dialog-head"><h2 id="offline-program-title">Disconnected Worship source</h2><button class="button secondary" id="offline-program-close">×</button></header>
     <label for="offline-program-mode">When Liturgia Worship disconnects</label>
@@ -269,6 +312,6 @@
   <div id="program-receivers" aria-hidden="true"></div>
   <script src="snapLayout.js"></script>
   <script src="sourceStyleEditor.js"></script>
-  <script src="node_modules/animejs/dist/bundles/anime.umd.min.js"></script><script src="operatorMotion.js"></script><script src="diagnosticHealth.js"></script><script src="audioPluginBridge.js"></script><script src="audioEffects.js"></script><script src="effectChain.js"></script><script src="sourcePopupMath.js"></script><script src="sourceAddMenu.js"></script><script src="sceneInterfaceMotion.js"></script><script src="programPip.js"></script><script src="programReveal.js"></script><script src="wirelessAudioSlots.js"></script><script src="renderer.js"></script><script src="eqVisual.js"></script><script src="eqAudition.js"></script><script src="effectRackUi.js"></script><script src="wirelessCameraUi.js"></script><script src="deviceCards.js"></script>
+  <script src="node_modules/animejs/dist/bundles/anime.umd.min.js"></script><script src="operatorMotion.js"></script><script src="diagnosticHealth.js"></script><script src="audioPluginBridge.js"></script><script src="audioEffects.js"></script><script src="effectChain.js"></script><script src="sourcePopupMath.js"></script><script src="sourceAddMenu.js"></script><script src="sceneInterfaceMotion.js"></script><script src="programPip.js"></script><script src="programReveal.js"></script><script src="wirelessAudioSlots.js"></script><script src="audioMonitor.js"></script><script src="renderer.js"></script><script src="eqVisual.js"></script><script src="eqAudition.js"></script><script src="effectRackUi.js"></script><script src="wirelessCameraUi.js"></script><script src="deviceCards.js"></script><script src="streamBenchmarkPlan.js"></script><script src="streamBenchmarkUi.js"></script>
 </body>
 </html>

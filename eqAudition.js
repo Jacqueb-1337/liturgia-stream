@@ -19,7 +19,7 @@ window.createEqAudition=(container,initial,channelId,getRack,onApply,onCancel)=>
  const a=new Float32Array(before.frequencyBinCount),b=new Float32Array(after.frequencyBinCount);const s={context,own,tap,streams,sources,rack:r,before,after,silent,timer:null};session=s;starting=false;status.textContent=own?'Previewing raw device audio. Use the checkmark to save its effects.':'Previewing signal at this insert. Program unchanged.';s.timer=setInterval(()=>{if(disposed||!container.isConnected||!container.getClientRects().length||context.state==='closed'){stop();return;}before.getFloatFrequencyData(a);after.getFloatFrequencyData(b);visual.setSpectrum(a,b,context.sampleRate);const peak=Math.max(...a),out=Math.max(...b);status.textContent=Number.isFinite(peak)&&peak>-100?'Input '+peak.toFixed(0)+' dBFS | Processed '+(Number.isFinite(out)?out.toFixed(0):'-inf')+' dBFS | Preview only':'Listening: no measurable input signal';},65);
  }catch(e){try{if(r)tap?.disconnect(r.input);if(before)tap?.disconnect(before);}catch{}r?.dispose();before?.disconnect();after?.disconnect();silent?.disconnect();for(const n of sources)n.disconnect();for(const stream of streams)stream.getTracks().forEach(t=>t.stop());if(own&&context)context.close().catch(()=>{});if(g===generation&&!disposed){starting=false;start.textContent='Preview audio';status.textContent=e.message;}}
  }
- function dispose(){if(disposed)return;disposed=true;visual.finishMotion?.();stop();}
+ function dispose(){if(disposed)return;disposed=true;visual.dispose?.();stop();}
  void begin();
  dispose.commit=()=>{if(disposed)return null;visual.finishMotion?.();const result=structuredClone(draft);dispose();return result;};return dispose;
 };
