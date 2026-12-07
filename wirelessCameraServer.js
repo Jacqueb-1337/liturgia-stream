@@ -30,7 +30,7 @@ function createWirelessCameraServer({userData,notify,dialog,window,port=PORT,add
   if(!addresses().includes(config.bind))throw Error('Selected LAN interface is unavailable.');
   const options={cert:fs.readFileSync(config.cert),key:fs.readFileSync(config.key),minVersion:'TLSv1.2'};
   config.expires=inspectCertificate(options.cert,config.host);
-  const origin='https://'+config.host+':'+PORT;
+  const origin=()=> 'https://'+config.host+':'+listener.address().port;
   const listener=https.createServer(options,(req,res)=>{
    const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Permissions-Policy':'camera=(self), microphone=(self)','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' wss://"+config.host+":"+listener.address().port+"; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"};
    const fileName=req.url==='/'?'phoneCamera.html':req.url==='/phoneCamera.js'?'phoneCamera.js':null;
