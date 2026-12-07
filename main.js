@@ -27,6 +27,7 @@ const publicInstances = () => [...discovered.values()].map(({ styleToken, ...ins
 let settingsStore = null;
 let encoderProbe = null;
 let outputManager = null;
+let benchmarkSession = null, liveStartPending = false;
 let updateService = null;
 let quitAfterOutputStopped = false;
 
@@ -239,7 +240,7 @@ app.whenReady().then(() => {
     updater: autoUpdater,
     app,
     // Fail closed on unknown/starting/stopping stream states.
-    isStreaming: () => !outputManager || !['idle', 'stopped'].includes(outputManager.state),
+    isStreaming: () => !outputManager || liveStartPending || !!benchmarkSession?.active || !['idle', 'stopped'].includes(outputManager.state),
     publish: (state) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('stream:update:status', state);
     }
@@ -264,8 +265,20 @@ app.whenReady().then(() => {
     if(choice.canceled||!choice.filePath)return false;
     await fs.promises.writeFile(choice.filePath,JSON.stringify(report,null,2),'utf8');return true;
   });
+  benchmarkSession=new (require('./streamBenchmark').BenchmarkSession)({getRuntime:getEncoderInfo,getAppMetrics:()=>app.getAppMetrics()});
+  const bench=(name,fn)=>ipcMain.handle('stream:benchmark:'+name,(event,...args)=>{if(event.sender!==mainWindow?.webContents)throw Error('Unauthorized');return fn(...args);});
+  bench('begin',()=>{if(liveStartPending||!['idle','stopped'].includes(outputManager.state))throw Error('Stop all live outputs before benchmarking.');return benchmarkSession.begin();});
+  bench('upload',()=>benchmarkSession.upload());
+  bench('start',(profile,feeds)=>benchmarkSession.start(profile,feeds));
+  bench('chunk',data=>{if(!data||data.byteLength>8*1024*1024)throw Error('Invalid benchmark chunk.');return benchmarkSession.chunk(data);});
+  bench('sample',()=>benchmarkSession.sample());
+  bench('stop-trial',()=>benchmarkSession.stopTrial());
+  bench('finish',()=>benchmarkSession.finish());
+  mainWindow?.webContents?.once('destroyed',()=>void benchmarkSession.finish());
   ipcMain.handle('stream:config:get', () => settingsStore.load());
   ipcMain.handle('stream:output:start', async (_event, ids = null) => {
+    if(benchmarkSession.active||liveStartPending)throw Error('Wait for the benchmark or pending output startup to finish.');liveStartPending=true;
+    try{
     const [destinations, config, runtime] = await Promise.all([
       settingsStore.getDestinationCredentialsByIds(ids),
       settingsStore.load(),
@@ -279,6 +292,7 @@ app.whenReady().then(() => {
     try{starting=await outputManager.start({ runtime, output: config.output, destinations: mapped });}
     catch(error){if(newFeed){restreamMonitor.endFeed();recovery.reset();}throw error;}
     return starting;
+    }finally{liveStartPending=false;}
   });
   ipcMain.handle('stream:output:chunk', (_event, data) => outputManager.writeChunk(data));
   ipcMain.handle('stream:diagnostic:sample', async () => {
@@ -450,6 +464,7 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', (event) => {
+  if(benchmarkSession?.active||benchmarkSession?.trial){event.preventDefault();void benchmarkSession.finish().finally(()=>app.quit());return;}
   if (!quitAfterOutputStopped && outputManager && !['idle', 'stopped'].includes(outputManager.state)) {
     event.preventDefault();
     void outputManager.stop().finally(() => {
