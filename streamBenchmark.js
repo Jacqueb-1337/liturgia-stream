@@ -17,8 +17,8 @@ async function loopbackSink(){
  return {url:'tcp://127.0.0.1:'+server.address().port,bytes:()=>bytes,close:()=>new Promise(resolve=>{for(const socket of sockets)socket.destroy();server.close(()=>resolve());})};
 }
 class BenchmarkSession{
- constructor({getRuntime,getAppMetrics,fetchImpl=fetch,token=process.env.LITURGIA_BENCHMARK_TOKEN}){
-  this.getRuntime=getRuntime;this.getAppMetrics=getAppMetrics;this.fetch=fetchImpl;this.token=token;this.active=false;this.trial=null;this.controller=null;
+ constructor({getRuntime,getAppMetrics,fetchImpl=fetch}){
+  this.getRuntime=getRuntime;this.getAppMetrics=getAppMetrics;this.fetch=fetchImpl;this.active=false;this.trial=null;this.controller=null;
   this.resource=createResourceSampler();this.processes=createProcessSampler();this.hardware=createHardwareSampler();
  }
  begin(){if(this.active)throw Error('Benchmark already running.');this.active=true;this.controller=new AbortController();this.resource(this.getAppMetrics());return true;}
@@ -27,16 +27,16 @@ class BenchmarkSession{
   const signal=this.controller.signal,measurements=[];let bytesSent=0;
   const sizes=[100000,1000000,4000000,8000000,8000000,8000000];
   // Bounded synthetic data only. No source media, keys, or measurement logs.
-  // Cloudflare may require an ephemeral authorization token.
+  // WebEU reports received bytes; a generic HTTP 200 is not proof of upload.
   for(const bytes of sizes){
    if(signal.aborted)throw Error('Benchmark cancelled.');
    const body=crypto.randomBytes(bytes),started=performance.now();
    try{
-    const headers={'Content-Type':'application/octet-stream'};if(this.token)headers.Authorization='Bearer '+this.token;
-    const res=await this.fetch('https://speed.cloudflare.com/__up?bytes='+bytes,{method:'POST',body,headers,redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(12000)])});
+    const headers={'Content-Type':'application/octet-stream'};
+    const res=await this.fetch('https://apiliturgia.jacqueb.me/stream-benchmark/upload.php',{method:'POST',body,headers,redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(12000)])});
     if(!res.ok)throw Error('Upload test HTTP '+res.status+(res.status===401||res.status===403?' (authorization required)':''));
-    await res.arrayBuffer();const seconds=(performance.now()-started)/1000;bytesSent+=bytes;
-    if(bytes>=1000000&&seconds>=.3)measurements.push({mbps:bytes*8/seconds/1e6,seconds,bytes});
+    const result=await res.json();if(result.receivedBytes!==bytes)throw Error('Upload byte count mismatch');const seconds=(performance.now()-started)/1000;bytesSent+=bytes;
+    if(bytes>=1000000&&seconds>=.05)measurements.push({mbps:bytes*8/seconds/1e6,seconds,bytes});
     if(seconds>=4&&measurements.length>=3)break;
    }catch(error){
     if(signal.aborted)throw Error('Benchmark cancelled.');
