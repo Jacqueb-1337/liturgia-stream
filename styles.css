@@ -1336,3 +1336,16 @@ dialog.wireless-camera-dialog::backdrop{background:#080c10a6;backdrop-filter:blu
 .wireless-camera-dialog img{max-width:100%;height:auto;aspect-ratio:1;padding:12px;border-radius:12px}
 
 .benchmark-dialog{width:min(660px,calc(100vw - 32px))!important;display:none;gap:14px}.benchmark-dialog[open]{display:grid}.benchmark-preferences{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.benchmark-dialog .benchmark-check{display:flex;align-items:center;gap:9px}.benchmark-dialog .benchmark-check input{width:16px;min-height:0;height:16px;accent-color:var(--accent)}.benchmark-dialog progress{width:100%;height:9px;accent-color:var(--accent)}#benchmark-results{max-height:180px;overflow:auto;display:grid;gap:5px}#benchmark-results:empty{display:none}#benchmark-results p{font-size:12px;padding:7px 9px;border-radius:7px;background:#171c20}#benchmark-status{color:var(--text)}
+
+/* Separate, compact recording segment and audio monitoring controls. */
+.live-split-button{display:flex;width:100%;height:40px;overflow:hidden;border-radius:9px;align-items:stretch;margin:0 0 8px}
+.live-split-button #go-live{flex:1;min-width:0;border-radius:0;padding:0 12px;margin:0}
+.live-split-button #record-local{flex:0 0 40px;width:40px;border-radius:0;border-left:1px solid #ffffff45;display:grid;place-items:center;padding:0;margin:0}
+.record-indicator{width:16px;height:16px;background:#ff454b;border:1px solid #ffb7bb;border-radius:50%;box-shadow:0 0 0 2px #0002;transition:border-radius 160ms ease,transform 160ms ease}
+#record-local[aria-pressed=true] .record-indicator{border-radius:3px;transform:scale(.85)}
+.recording-status{overflow-wrap:anywhere}.recording-folder-row{display:flex;align-items:center;gap:8px}.recording-folder-row input{flex:1;min-width:0}
+.monitor-output-panel{padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:10px;margin:0 3px 10px;max-height:170px;overflow:auto;flex-shrink:0}
+.monitor-output-heading{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:7px}.monitor-output-heading small{color:var(--muted);font-size:11px}
+#monitor-output-list{display:flex;gap:7px;flex-wrap:wrap}.monitor-output-option{display:flex;align-items:center;gap:9px;border:1px solid var(--border);padding:6px 10px;border-radius:8px;background:var(--surface-raised);font-size:12px}.monitor-output-option input{width:15px;height:15px;min-height:0;margin:0;accent-color:var(--accent)}
+#monitor-output-status{margin:6px 0 0;font-size:11px}.mixer-monitor-row{display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap}.mixer-monitor-row small{font-size:10px;color:var(--muted)}.mixer-monitor-switch{flex:none}
+@media(prefers-reduced-motion:reduce){.record-indicator{transition:none}}
