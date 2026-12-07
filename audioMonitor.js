@@ -3,11 +3,11 @@
 // Monitoring taps are parallel to the program path. Nothing from this bus
 // is connected back into the program mix or the AudioContext default sink.
 function selectedTaps(settings,inputs,master,previewId=null){
- // Edit audition overrides only the monitor bus, never program routing.
- if(previewId==='master')return master?[master]:[];
- if(previewId){const tap=inputs?.get(previewId)?.meter?.node;return tap?[tap]:[];}
- if(settings.masterMonitor)return master?[master]:[];
- return (settings.audioInputs||[]).filter(i=>i.monitor).map(i=>inputs.get(i.id)?.meter?.node).filter(Boolean);
+ // Keep the normal mix intact while editing. Master already includes every input.
+ if(settings.masterMonitor||previewId==='master')return master?[master]:[];
+ const taps=new Set((settings.audioInputs||[]).filter(i=>i.monitor).map(i=>inputs?.get(i.id)?.meter?.node).filter(Boolean));
+ const preview=previewId&&inputs?.get(previewId)?.meter?.node;if(preview)taps.add(preview);
+ return [...taps];
 }
 function create(context,{makeAudio=()=>document.createElement('audio'),append=el=>document.body.append(el),onError=()=>{}}={}){
  const bus=context.createGain(),limit=context.createDynamicsCompressor(),dest=context.createMediaStreamDestination();

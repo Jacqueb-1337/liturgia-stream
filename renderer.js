@@ -2894,7 +2894,7 @@ function renderMixer(){
  }
 }
 function monitorRequested(){return monitorIds().length>0&&(!!audioEditPreviewId||!!selectedDevices.masterMonitor||audioInputs().some(i=>i.monitor));}
-function offlineMixerWanted(){return audioInputs().length>0&&(mixerOpen||monitorRequested());}
+function offlineMixerWanted(){return audioInputs().length>0&&(mixerOpen||audioEditPreviewId||monitorRequested());}
 function reconcileOfflineMonitoring(){if(outputActive||recorderStartPromise||recorderStopPromise||document.getElementById('benchmark-dialog')?.dataset.stage==='running'&&document.getElementById('benchmark-dialog')?.open)return;if(offlineMixerWanted()){if(!outputAudioContext)void startOfflineMixer();}else if(offlineMixContext)releaseOfflineMixer();}
 function releaseOfflineMixer(){const ctx=offlineMixContext;offlineMixContext=null;if(!ctx)return;if(outputAudioContext===ctx){cleanupMixer();outputAudioContext=null;}if(ctx.state!=='closed')void ctx.close().catch(()=>{});}
 async function startOfflineMixer(){if(outputActive||!offlineMixerWanted()||outputAudioContext||recorderStartPromise||recorderStopPromise||document.getElementById('benchmark-dialog')?.dataset.stage==='running'&&document.getElementById('benchmark-dialog')?.open)return;const ctx=new AudioContext({sampleRate:currentOutputConfig.audioSampleRate||48000});offlineMixContext=ctx;outputAudioContext=ctx;try{await ctx.resume();if(offlineMixContext!==ctx||outputActive||!offlineMixerWanted()){if(offlineMixContext===ctx)releaseOfflineMixer();return;}const silent=ctx.createGain();silent.gain.value=0;silent.connect(ctx.destination);await connectMixer(silent);}catch(e){if(offlineMixContext===ctx){releaseOfflineMixer();document.getElementById('audio-message').textContent='Mixer preview unavailable: '+e.message;}}}
