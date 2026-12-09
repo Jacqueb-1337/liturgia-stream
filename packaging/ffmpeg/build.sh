@@ -43,10 +43,17 @@ case "$(uname -s)" in
     mkdir -p "$prefix/include/AMF"
     cp -R amf/amf/public/include/. "$prefix/include/AMF/"
     checkout vpl https://github.com/intel/libvpl.git c45b5d786bf7cdabbe49ff1bab78693ad78feb78
+    # MinGW UCRT provides secure string functions; only old MSVC needs these macros.
+    if [[ "$(uname -s)" != Linux ]]; then
+      header="$work/vpl/libvpl/src/windows/mfx_dispatcher_defs.h"
+      grep -q '^#if _MSC_VER < 1400' "$header"
+      sed -i 's/^#if _MSC_VER < 1400/#if defined(_MSC_VER) \&\& _MSC_VER < 1400/' "$header"
+      git -C "$work/vpl" diff > "$src/vpl-mingw.patch"
+    fi
     cmake -S vpl -B vpl-build -G Ninja -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib
     cmake --build vpl-build --parallel "$jobs"
     cmake --install vpl-build
-    flags+=(--enable-ffnvcodec --enable-nvenc --enable-amf --enable-libvpl --extra-libs=-lstdc++)
+    flags+=(--enable-ffnvcodec --enable-nvenc --enable-amf --disable-filter=amf_capture --enable-libvpl --extra-libs=-lstdc++)
     if [[ "$(uname -s)" == Linux ]]; then
       checkout openssl https://github.com/openssl/openssl.git 45e844fa2a14ec92d146bd8f5778ac130b6625fb
       (cd openssl; ./config --prefix="$prefix" --libdir=lib no-shared no-tests no-module; make -j"$jobs"; make install_sw)
