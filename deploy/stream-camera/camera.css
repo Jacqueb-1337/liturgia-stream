@@ -1,0 +1,13 @@
+.camera-page main{max-width:600px;padding:18px 14px 32px}.camera-page .app-header{height:56px;padding:0 16px;gap:8px}.camera-page .brand img{border-radius:7px}.camera-page .app-header>.muted{font-size:12px}.camera-page .card{margin:0 0 12px;padding:16px}.camera-page h1{font-size:20px;margin:0 0 14px}.camera-page h2{font-size:14px;margin:0 0 14px}.camera-card video{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:8px;background:#111;border:1px solid var(--border)}.camera-page #status{font-size:13px;color:var(--muted);margin:12px 0;line-height:1.5}.preview-actions{display:flex;justify-content:flex-end;gap:8px}.preview-actions button{min-height:44px;padding:10px 16px}.preview-actions button:disabled{display:none}.camera-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.camera-grid label{min-width:0;font-size:12px;color:var(--muted)}.camera-grid .morph-select{margin-top:6px;min-height:44px;color:var(--text)}.camera-mic{display:flex;align-items:center;gap:10px;margin-top:18px;font-size:13px;min-height:32px}.camera-mic input{width:18px;height:18px;accent-color:var(--accent)}.camera-settings p,.camera-note{font-size:12px;line-height:1.5;margin:8px 0 0}.camera-note{padding:0 4px}
+@font-face{font-family:"Font Awesome 6 Free";src:url("fa-solid-900.woff2") format("woff2");font-weight:900;font-display:block}
+.fa-solid{font-family:"Font Awesome 6 Free";font-weight:900;font-style:normal;display:inline-block;line-height:1}
+.fa-chevron-down:before{content:"\f078"}.fa-check:before{content:"\f00c"}.fa-circle:before{content:"\f111"}.fa-plus:before{content:"\2b"}
+.camera-grid .morph-select{touch-action:manipulation}.camera-mic{justify-content:space-between;min-height:44px}.camera-mic label{flex:1;cursor:pointer}.camera-grid .morph-select{transition:none;scale:none!important}
+@media (hover:none){.camera-grid .morph-select:hover{background:var(--surface-raised)}}
+
+.fa-microphone:before{content:"\f130"}
+.camera-mic-toggle{position:relative;display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;padding:0;touch-action:manipulation}
+.camera-mic-toggle i{font-size:21px;line-height:1}
+.camera-mic-slash{position:absolute;left:50%;top:50%;width:27px;height:3px;border-radius:2px;background:#ef575f;box-shadow:0 0 0 1.5px var(--surface-raised);transform-origin:left center;transform:translate(-10px,-10px) rotate(45deg) scaleX(0);transition:transform 180ms cubic-bezier(.2,.8,.2,1);pointer-events:none}
+.camera-mic-toggle[aria-checked=false] .camera-mic-slash{transform:translate(-10px,-10px) rotate(45deg) scaleX(1)}
+@media(prefers-reduced-motion:reduce){.camera-mic-slash{transition:none}}.camera-mic{justify-content:flex-end;margin-top:12px}.camera-mic input[hidden]{display:none!important}

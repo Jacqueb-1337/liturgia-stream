@@ -11,7 +11,7 @@ function attach(select){
  let menu;
  function sync(){text.textContent=select.selectedOptions[0]?.label||'Choose option';button.disabled=select.disabled||!select.options.length;button.hidden=select.hidden;button.title=text.textContent;if(button.disabled||button.hidden)menu?.close(true);}
  const choose=index=>{if(select.disabled)return;const option=select.options[Number(index)];if(!option||option.disabled||option.parentElement?.disabled)return;select.selectedIndex=Number(index);select.dispatchEvent(new Event('input',{bubbles:true}));select.dispatchEvent(new Event('change',{bubbles:true}));sync();};
- menu=window.createSourceAddMenu(button,choose,{id:id+'-menu',label,matchAnchor:true,width:()=>Math.max(240,button.offsetWidth),options:()=>[...select.options].flatMap((o,i)=>o.disabled||o.parentElement?.disabled?[]:[[String(i),o.label,o.selected?'check':'circle']])});
+ menu=window.createSourceAddMenu(button,choose,{id:id+'-menu',label,matchAnchor:true,width:()=>Math.max(240,button.offsetWidth),options:()=>[...select.options].flatMap((o,i)=>o.disabled||o.parentElement?.disabled?[]:[[String(i),o.label,o.selected?'check':'']])});
  const change=()=>sync();select.addEventListener('change',change);
  const labels=[...select.labels].filter(l=>l.htmlFor===select.id&&select.id);for(const l of labels)l.htmlFor=id;
  const props=['value','selectedIndex'];for(const name of props){const d=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,name);Object.defineProperty(select,name,{configurable:true,get(){return d.get.call(this);},set(v){d.set.call(this,v);sync();}});}

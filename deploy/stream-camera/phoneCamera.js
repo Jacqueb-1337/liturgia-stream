@@ -85,3 +85,19 @@ function stop(){desired=false;generation++;clearTimeout(retry);void closePeer();
 loadPreferences();for(const name of ['facing','quality','microphone'])$(name).addEventListener('change',savePreferences);$('start').onclick=start;$('stop').onclick=stop;window.addEventListener('pagehide',stop);document.addEventListener('visibilitychange',()=>{if(desired&&document.visibilityState==='visible')void ensureWakeLock();});
 window.addEventListener('online',()=>{if(desired&&(!pc||pc.connectionState!=='connected'))reconnect('Network restored');});
 if(id&&key)rpc('info').then(v=>{$('slot').textContent='Camera '+v.number+' · '+v.name;if(!desired)status(v.busy?'Camera already in use.':'Ready to connect.');}).catch(e=>{if(!desired)status(e.message+' · Tap Connect to wait for Stream.');});
+
+const micToggle=$('microphone-toggle'),micInput=$('microphone');
+if(micToggle&&micInput){
+ const syncMic=()=>{micToggle.setAttribute('aria-checked',String(micInput.checked));micToggle.disabled=micInput.disabled;};
+ micToggle.addEventListener('click',()=>{if(micInput.disabled)return;micInput.checked=!micInput.checked;micInput.dispatchEvent(new Event('change',{bubbles:true}));syncMic();});
+ micInput.addEventListener('change',syncMic);
+ new MutationObserver(syncMic).observe(micInput,{attributes:true,attributeFilter:['disabled','checked']});
+ syncMic();
+}
+async function revealCameraControls(){
+ const panel=document.querySelector('.camera-settings');
+ if(!panel||panel.querySelectorAll('.morph-select').length!==2||!micToggle)return;
+ if(document.fonts){try{await document.fonts.load('900 16px "Font Awesome 6 Free"');}catch{}}
+ panel.removeAttribute('data-controls-pending');panel.setAttribute('aria-busy','false');
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',revealCameraControls,{once:true});else void revealCameraControls();
