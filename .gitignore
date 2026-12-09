@@ -20,3 +20,6 @@ Thumbs.db
 /.next-*
 
 /dist-*/
+/ffmpeg-bundle/
+/ffmpeg-sources/
+/ffmpeg-native-*/

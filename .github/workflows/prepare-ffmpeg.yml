@@ -1,0 +1,59 @@
+name: Prepare bundled FFmpeg
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x86_64
+          - os: ubuntu-22.04
+            target: linux-x86_64
+          - os: macos-15-intel
+            target: macos-x86_64
+          - os: macos-15
+            target: macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Linux tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential nasm pkg-config cmake ninja-build libva-dev libdrm-dev
+      - name: Install macOS tools
+        if: runner.os == 'macOS'
+        run: brew install nasm pkg-config
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git curl make tar xz openssl
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+      - if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: bash packaging/ffmpeg/build.sh
+      - if: runner.os != 'Windows'
+        shell: bash
+        run: bash packaging/ffmpeg/build.sh
+      - run: node packaging/ffmpeg/verify.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: |
+            ffmpeg-bundle/
+            ffmpeg-sources/
+          if-no-files-found: error
+          compression-level: 0

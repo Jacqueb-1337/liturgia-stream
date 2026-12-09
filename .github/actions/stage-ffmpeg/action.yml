@@ -1,0 +1,42 @@
+name: Stage bundled FFmpeg
+description: Download the verified native builds and combine macOS architectures
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4
+      if: runner.os == 'Windows'
+      with:
+        name: ffmpeg-windows-x86_64
+    - uses: actions/download-artifact@v4
+      if: runner.os == 'Linux'
+      with:
+        name: ffmpeg-linux-x86_64
+    - uses: actions/download-artifact@v4
+      if: runner.os == 'macOS'
+      with:
+        name: ffmpeg-macos-x86_64
+        path: ffmpeg-native-x64
+    - uses: actions/download-artifact@v4
+      if: runner.os == 'macOS'
+      with:
+        name: ffmpeg-macos-arm64
+        path: ffmpeg-native-arm64
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        mkdir -p ffmpeg-bundle ffmpeg-sources
+        cp -R ffmpeg-native-arm64/ffmpeg-bundle/. ffmpeg-bundle/
+        cp ffmpeg-native-*/ffmpeg-sources/* ffmpeg-sources/
+        cp ffmpeg-native-x64/ffmpeg-bundle/build-info.txt ffmpeg-bundle/build-info-x64.txt
+        for binary in ffmpeg ffprobe; do
+          lipo -create ffmpeg-native-x64/ffmpeg-bundle/$binary ffmpeg-native-arm64/ffmpeg-bundle/$binary -output ffmpeg-bundle/$binary
+          lipo -verify_arch x86_64 arm64 ffmpeg-bundle/$binary
+          chmod +x ffmpeg-bundle/$binary
+          codesign --force --sign - ffmpeg-bundle/$binary
+        done
+        printf '%s\n' 'See ffmpeg-macos-x86_64-source.tar.gz and ffmpeg-macos-arm64-source.tar.gz in the release.' > ffmpeg-bundle/SOURCE.txt
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: chmod +x ffmpeg-bundle/ffmpeg ffmpeg-bundle/ffprobe
+    - shell: bash
+      run: node packaging/ffmpeg/verify.cjs

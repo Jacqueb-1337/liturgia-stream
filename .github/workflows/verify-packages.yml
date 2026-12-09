@@ -1,17 +1,20 @@
-﻿name: Verify Stream packages
+name: Verify Stream packages
 on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: ['feat/restream-integration']
+    branches: ['feat/restream-integration', 'ci/ffmpeg-bundling']
 permissions:
   contents: read
 jobs:
+  prepare-ffmpeg:
+    uses: ./.github/workflows/prepare-ffmpeg.yml
   verify:
+    needs: prepare-ffmpeg
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-22.04, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -22,15 +25,16 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+      - uses: ./.github/actions/stage-ffmpeg
       - name: Package Windows
         if: runner.os == 'Windows'
         run: npx electron-builder --win --x64 --publish=never
       - name: Package Linux
         if: runner.os == 'Linux'
-        run: npx electron-builder --linux --publish=never
+        run: npx electron-builder --linux --x64 --publish=never
       - name: Package macOS
         if: runner.os == 'macOS'
-        run: npx electron-builder --mac --publish=never
+        run: npx electron-builder --mac --universal --publish=never
       - uses: actions/upload-artifact@v4
         with:
           name: verify-${{ runner.os }}
@@ -42,4 +46,5 @@ jobs:
             dist/*.deb
             dist/*.yml
             dist/*.blockmap
+            ffmpeg-sources/*.tar.gz
           if-no-files-found: error

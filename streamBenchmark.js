@@ -4,7 +4,7 @@ const {MultiOutputManager}=require('./multiOutputManager');
 const {createResourceSampler}=require('./diagnostics');
 const {createProcessSampler}=require('./processDiagnostics');
 const {createHardwareSampler}=require('./hardwareDiagnostics');
-const allowed=new Set(['libx264','h264_amf','h264_nvenc','h264_qsv']);
+const allowed=new Set(['libx264','h264_amf','h264_nvenc','h264_qsv','h264_videotoolbox']);
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 function validate(output,feeds){
  if(!output||!allowed.has(output.encoderPreference)||![output.width,output.height].every(n=>Number.isInteger(n)&&n>=160&&n<=3840&&n%2===0)||!Number.isInteger(output.fps)||output.fps<5||output.fps>60||!Number.isInteger(output.videoBitrateKbps)||output.videoBitrateKbps<1000||output.videoBitrateKbps>20000||!Number.isInteger(feeds)||feeds<1||feeds>8)throw Error('Invalid benchmark profile.');

@@ -60,7 +60,11 @@
       "!.*/**",
       "!dist/**",
       "!dist-*/**",
-      "!**/*.map"
+      "!**/*.map",
+      "!ffmpeg-bundle/**",
+      "!ffmpeg-sources/**",
+      "!ffmpeg-native-*/**",
+      "!packaging/**"
     ],
     "icon": "build/icon",
     "artifactName": "liturgia-stream.${ext}",
@@ -81,7 +85,30 @@
     },
     "asarUnpack": [
       "vst-host/worker.py"
-    ]
+    ],
+    "extraResources": [
+      {
+        "from": "ffmpeg-bundle",
+        "to": "ffmpeg"
+      }
+    ],
+    "afterPack": "packaging/ffmpeg/after-pack.cjs",
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libva2",
+        "libva-drm2",
+        "libdrm2"
+      ]
+    }
   },
   "author": "Jacqueb <contact@jacqueb.me>"
 }

@@ -8,6 +8,7 @@ const ENCODER_PREFERENCE = [
   { id: 'h264_nvenc', label: 'NVIDIA NVENC' },
   { id: 'h264_qsv', label: 'Intel Quick Sync' },
   { id: 'h264_amf', label: 'AMD AMF' },
+  { id: 'h264_videotoolbox', label: 'Apple VideoToolbox' },
   { id: 'libx264', label: 'Software H.264' }
 ];
 
@@ -142,6 +143,7 @@ function buildOutputArgs(options) {
   if (encoder === 'h264_nvenc') args.splice(6, 0, '-preset', 'p4', '-rc', 'cbr', '-zerolatency', '1');
   else if (encoder === 'h264_qsv') args.splice(6, 0, '-preset', 'medium');
   else if (encoder === 'h264_amf') args.splice(6, 0, '-quality', 'speed', '-rc', 'cbr');
+  else if (encoder === 'h264_videotoolbox') args.splice(6, 0, '-realtime', '1', '-allow_sw', '0');
   else args.splice(6, 0, '-preset', 'veryfast', '-tune', 'zerolatency');
   return args;
 }
@@ -173,6 +175,7 @@ function buildWebmOutputArgs(options = {}) {
   if (encoder === 'h264_nvenc') args.push('-preset', 'p4', '-tune', 'll', '-rc', 'cbr');
   else if (encoder === 'h264_qsv') args.push('-preset', 'medium');
   else if (encoder === 'h264_amf') args.push('-quality', 'speed');
+  else if (encoder === 'h264_videotoolbox') args.push('-realtime', '1', '-allow_sw', '0');
   else args.push('-preset', 'veryfast', '-tune', 'zerolatency');
   args.push(
     '-b:v', `${videoBitrate}k`,

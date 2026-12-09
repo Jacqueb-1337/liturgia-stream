@@ -1516,7 +1516,7 @@ async function loadEncoderInfo() {
       if(option.value==='browser_h264'){option.disabled=!MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.420028,mp4a.40.2');continue;}
       option.disabled = !hardwareNames.has(option.value);
       if (hardwareNames.has(option.value) && option.value !== 'libx264') {
-        const suffix = option.value === 'h264_amf' ? 'AMD AMF' : option.value === 'h264_nvenc' ? 'NVIDIA NVENC' : 'Intel QSV';
+        const suffix = option.value === 'h264_amf' ? 'AMD AMF' : option.value === 'h264_nvenc' ? 'NVIDIA NVENC' : option.value === 'h264_videotoolbox' ? 'VideoToolbox' : 'Intel QSV';
         option.textContent = hardwareNames.get(option.value) + ' (' + suffix + ')';
       }
     }

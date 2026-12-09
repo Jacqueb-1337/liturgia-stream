@@ -193,3 +193,8 @@ test('WebM input avoids removed FFmpeg input queue option',()=>{
  expect(args).not.toContain('-thread_queue_size');
  expect(args.slice(args.indexOf('-f'),args.indexOf('-i')+2)).toEqual(['-f','webm','-i','pipe:0']);
 });
+test('uses native VideoToolbox options, not x264-only presets',()=>{
+ expect(choosePreferredEncoder(new Set(['libx264','h264_videotoolbox']))).toEqual({id:'h264_videotoolbox',label:'Apple VideoToolbox'});
+ const args=buildWebmOutputArgs({encoder:'h264_videotoolbox',outputUrl:'rtmp://localhost/live/test'});
+ expect(args).toContain('-realtime');expect(args).toContain('-allow_sw');expect(args).not.toContain('veryfast');expect(args).not.toContain('zerolatency');
+});

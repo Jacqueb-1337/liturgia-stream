@@ -8,7 +8,7 @@ function budget({uploadMbps,network='medium',feeds=1,audio=128}){
  return {videoKbps:Math.max(0,Math.floor((mbps*1000*fraction/Math.max(1,feeds)/1.08-audio)/100)*100),measured:known,uploadMbps:mbps};
 }
 function candidates({output,encoders,networkBudget,quality='balanced',cpu='balanced',ram='balanced'}){
- const enc=[...new Set(encoders)].filter(x=>['h264_amf','h264_nvenc','h264_qsv','libx264'].includes(x));
+ const enc=[...new Set(encoders)].filter(x=>['h264_amf','h264_nvenc','h264_qsv','h264_videotoolbox','libx264'].includes(x));
  const aspect=output.width/output.height,major=Math.max(output.width,output.height);
  const sizes=[...new Set([Math.min(major,1920),1280,960,854].filter(n=>n<=major))].sort((a,b)=>b-a);
  const even=n=>Math.max(160,Math.round(n/2)*2),fps=Math.min(60,Math.max(15,output.fps||30)),profiles=[];
