@@ -22,7 +22,7 @@ checkout() {
   git init -q "$work/$name"
   git -C "$work/$name" fetch --depth 1 "$url" "$rev"
   git -C "$work/$name" checkout --detach FETCH_HEAD
-  [[ "$(git -C "$work/$name" rev-parse HEAD)" == "$rev" ]]
+  [[ "$(git -C "$work/$name" rev-parse HEAD)" == "$rev" ]] || { echo "Pinned commit mismatch for $name: expected $rev"; exit 1; }
   git -C "$work/$name" archive --format=tar.gz --prefix="$name/" -o "$src/$name.tar.gz" HEAD
 }
 checkout x264 https://code.videolan.org/videolan/x264.git b35605ace3ddf7c1a5d67a2eb553f034aef41d55
@@ -37,9 +37,9 @@ case "$(uname -s)" in
     target="macos-$(uname -m)"
     ;;
   Linux|MINGW*|MSYS*)
-    checkout nvcodec https://github.com/FFmpeg/nv-codec-headers.git 157becbf51c8b813425572b75c06c370bd43d8fd
+    checkout nvcodec https://github.com/FFmpeg/nv-codec-headers.git c69278340ab1d5559c7d7bf0edf615dc33ddbba7
     (cd nvcodec; make PREFIX="$prefix" install)
-    checkout amf https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git 86b1b09ca5c0572ab710ee7b6b174f8c7aa00119
+    checkout amf https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git 16f7d73e0b45c473e903e46981ed0b91efc4c091
     mkdir -p "$prefix/include/AMF"
     cp -R amf/amf/public/include/. "$prefix/include/AMF/"
     checkout vpl https://github.com/intel/libvpl.git c45b5d786bf7cdabbe49ff1bab78693ad78feb78
