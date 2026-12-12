@@ -1253,9 +1253,25 @@ document.getElementById('refresh-worship').addEventListener('click', async () =>
 window.liturgiaStream.getWorshipInstances().then(renderInstances);
 
 let cameraStream = null;
-async function refreshVideoDevices() {
+var videoRefreshPending;
+async function refreshVideoDevices(){
+ if(videoRefreshPending)return videoRefreshPending;
+ videoRefreshPending=refreshVideoDevicesInner().finally(()=>{videoRefreshPending=null;});
+ return videoRefreshPending;
+}
+async function refreshVideoDevicesInner() {
   const devices = await navigator.mediaDevices?.enumerateDevices?.().catch(()=>[]) || [];
-  const cameras = devices.filter((device) => device.kind === 'videoinput');
+  const cameras = devices.filter(d=>d.kind==='videoinput'&&d.deviceId);
+  const before=JSON.stringify([selectedDevices.cameraId,selectedDevices.cameraIds,selectedDevices.cameraIdentities]);
+  const r=window.cameraIdentity.reconcile(selectedDevices,cameras);
+  selectedDevices.cameraId=r.cameraId;selectedDevices.cameraIds=r.cameraIds;selectedDevices.cameraIdentities=r.cameraIdentities;
+  let changed=false;
+  for(const scene of [...scenes,...(liveSceneSnapshot?[liveSceneSnapshot]:[])])for(const layer of scene.layers||[]){
+   if(layer.type==='camera'&&r.remap[layer.deviceId]){layer.deviceId=r.remap[layer.deviceId];changed=true;}
+  }
+  if(changed)await persistScenes(true);
+  if(before!==JSON.stringify([selectedDevices.cameraId,selectedDevices.cameraIds,selectedDevices.cameraIdentities]))await saveDeviceSelections();
+  if(Object.keys(r.remap).length){cameraFailedAt=0;applyScene();}
   const select = document.getElementById('video-device');
   const previous = select.value || selectedDevices.cameraId || '';
   select.replaceChildren(new Option(cameras.length ? 'Choose a camera' : 'No camera found', ''));
@@ -1274,8 +1290,16 @@ let meterFrame = 0, microphoneMeterElement=null;
 async function refreshAudioDevices() {
   if (!navigator.mediaDevices?.enumerateDevices) return;
   const devices = await navigator.mediaDevices.enumerateDevices();
-  renderMonitorOutputs(devices.filter(device=>device.kind==='audiooutput'));
-  const microphones = devices.filter((device) => device.kind === 'audioinput');
+  const outputs=devices.filter(d=>d.kind==='audiooutput');
+  const microphones=devices.filter(d=>d.kind==='audioinput');
+  const before=JSON.stringify([selectedDevices.microphoneId,audioInputs(),audioOutputs()]);
+  const inputs=window.cameraIdentity.reconcileAudio(audioInputs(),microphones);
+  const sinks=window.cameraIdentity.reconcileAudio(audioOutputs(),outputs);
+  selectedDevices.audioInputs=inputs.records;selectedDevices.audioOutputs=sinks.records;
+  selectedDevices.microphoneId=inputs.remap[selectedDevices.microphoneId]||selectedDevices.microphoneId;
+  for(const id of Object.keys(inputs.remap)){detachAudioInput(id);mixRetryAt.delete(id);}
+  if(before!==JSON.stringify([selectedDevices.microphoneId,audioInputs(),audioOutputs()]))await saveDeviceSelections();
+  renderMonitorOutputs(outputs);
   const select = document.getElementById('audio-device');
   const previous = select.value || selectedDevices.microphoneId || '';
   select.replaceChildren(new Option(microphones.length ? 'Choose a microphone' : 'No microphone found', ''));
@@ -2189,9 +2213,7 @@ window.addEventListener('beforeunload', () => {
   if (programFrame) programFrame.close();
 });
 requestAnimationFrame(drawPreview);
-refreshVideoDevices();
-refreshAudioDevices();
-loadStreamConfig();
+void loadStreamConfig().then(()=>Promise.all([refreshVideoDevices(),refreshAudioDevices()])).then(()=>{syncMonitoring();void recoverMixInputs();});
 loadEncoderInfo();
 
 // Update controls deliberately mirror Worship's notice -> progress -> Run flow.
@@ -2753,12 +2775,12 @@ function renderLayerCameraDevice(layer){
  panel.hidden=layer?.type!=='camera';if(panel.hidden)return;
  const items=Array.from(document.getElementById('video-device').options).filter(o=>o.value);
  select.replaceChildren(new Option('Default camera',''),...items.map(o=>new Option(o.text,o.value)));
- if(layer.deviceId&&!items.some(o=>o.value===layer.deviceId))select.add(new Option('Saved camera (unavailable)',layer.deviceId));
+ if(layer.deviceId&&!items.some(o=>o.value===layer.deviceId))select.add(new Option(savedCameraLabel(layer.deviceId)+' (unavailable)',layer.deviceId));
  select.value=layer.deviceId||'';
 }
 document.getElementById('layer-camera-device').onchange=async e=>{
  const l=selectedLayer();if(l?.type!=='camera')return;
- l.deviceId=e.target.value;if(l.deviceId){selectedDevices.cameraIds=[...new Set([...cameraIds(),l.deviceId])];await saveDeviceSelections();}
+ l.deviceId=e.target.value;if(l.deviceId){await rememberCamera(l.deviceId);selectedDevices.cameraIds=[...new Set([...cameraIds(),l.deviceId])];await saveDeviceSelections();}
  applyScene();persistScenes();renderMediaDeviceLists();
 };
 window.addEventListener('beforeunload',()=>{for(const c of cameraCaptures?.values()||[])c.stream?.getTracks().forEach(t=>t.stop());});
@@ -2774,8 +2796,19 @@ function reconcileWirelessAudioSlots(){
 function deviceLabel(select,id,fallback){return Array.from(document.getElementById(select).options).find(o=>o.value===id)?.text||fallback;}
 function renderMediaDeviceLists(){renderMixer();window.deviceCards?.refresh();reconcileOfflineMonitoring();}
 
+async function rememberCamera(id){
+ if(!id||String(id).startsWith('wireless:'))return;
+ const devices=await navigator.mediaDevices.enumerateDevices().catch(()=>[]);
+ const d=devices.find(x=>x.kind==='videoinput'&&x.deviceId===id);
+ if(!d)return;
+ const old=(selectedDevices.cameraIdentities||[]).find(x=>x.id===id);
+ const item=window.cameraIdentity.record(d);if(!item.label&&old?.label)item.label=old.label;
+ selectedDevices.cameraIdentities=[...(selectedDevices.cameraIdentities||[]).filter(x=>x.id!==id),item];
+}
+function savedCameraLabel(id){return (selectedDevices.cameraIdentities||[]).find(x=>x.id===id)?.label||'Saved camera';}
 async function addVideoDevice(id){
  if(!id||cameraIds().includes(id))return;
+ await rememberCamera(id);
  selectedDevices.cameraIds=[...new Set([...cameraIds(),id])];if(!selectedDevices.cameraId)selectedDevices.cameraId=id;
  await saveDeviceSelections();renderMediaDeviceLists();renderLayerCameraDevice(selectedLayer());
  try{await openCameraInput(id);applyScene();}catch(e){document.getElementById('video-message').textContent=e.message;}
@@ -2784,7 +2817,7 @@ async function addAudioDevice(id){
  if(!id||audioInputs().some(i=>i.id===id))return;
  if(window.streamWirelessAudioSlots.isAudio(id))return;
  if(audioInputs().filter(i=>!window.streamWirelessAudioSlots.isAudio(i.id)).length>=12){document.getElementById('audio-message').textContent='Maximum 12 local audio inputs.';return;}
- const input={id,label:deviceLabel('audio-device',id,'Microphone'),gain:1,muted:!!window.wirelessCameras?.isAudio(id)};audioInputs().push(input);
+ const found=(await navigator.mediaDevices.enumerateDevices().catch(()=>[])).find(d=>d.kind==='audioinput'&&d.deviceId===id);const input={id,label:found?.label||deviceLabel('audio-device',id,'Microphone'),groupId:found?.groupId||'',gain:1,muted:!!window.wirelessCameras?.isAudio(id)};audioInputs().push(input);
  selectedDevices.microphoneId=audioInputs()[0]?.id||'';
  try{if(outputAudioContext&&mixMaster)await attachAudioInput(input);}catch(e){selectedDevices.audioInputs=audioInputs().filter(i=>i.id!==id);selectedDevices.microphoneId=audioInputs()[0]?.id||'';document.getElementById('audio-message').textContent=e.message;return;}
  await saveDeviceSelections();renderMediaDeviceLists();
@@ -2818,7 +2851,7 @@ function addedOutputIds(){return audioOutputs().map(x=>x.id);}
 async function addMonitorOutput(id){
  const device=monitorDevices.find(d=>d.deviceId===id);if(!id||!device||addedOutputIds().includes(id))return;
  if(audioOutputs().length>=8){document.getElementById('monitor-output-status').textContent='Maximum eight audio outputs.';return;}
- audioOutputs().push({id,label:device.label||'Audio output',monitor:false});document.getElementById('monitor-output-status').textContent='';renderMonitorOutputs();syncMonitoring();await saveDeviceSelections();
+ audioOutputs().push({id,label:device.label||'Audio output',groupId:device.groupId||'',monitor:false});document.getElementById('monitor-output-status').textContent='';renderMonitorOutputs();syncMonitoring();await saveDeviceSelections();
 }
 async function removeMonitorOutput(id){
  selectedDevices.audioOutputs=audioOutputs().filter(x=>x.id!==id);document.getElementById('monitor-output-status').textContent='';renderMonitorOutputs();syncMonitoring();await saveDeviceSelections();
@@ -2914,7 +2947,7 @@ async function recoverMixInputs(){
  }
 }
 window.setInterval(()=>void recoverMixInputs(),2000);
-navigator.mediaDevices?.addEventListener('devicechange',()=>{void recoverMixInputs();void refreshAudioDevices().then(syncMonitoring).catch(()=>{});});
+navigator.mediaDevices?.addEventListener('devicechange',()=>{void refreshAudioDevices().then(()=>{syncMonitoring();return recoverMixInputs();}).catch(()=>{});void refreshVideoDevices().catch(()=>{});});
 function readMixPeak(meter){
  if(!meter)return -60;
  meter.node.getFloatTimeDomainData(meter.buffer);let peak=0;

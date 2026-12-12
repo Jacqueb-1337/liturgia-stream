@@ -20,8 +20,8 @@ const { execFile } = require('child_process');
 
 let mainWindow = null;
 let wirelessServer = null;
-let bonjour = null;
-let browser = null;
+const {createDiscovery,selectAddress}=require('./worshipDiscovery');
+let discovery=null;
 const discovered = new Map();
 const publicInstances = () => [...discovered.values()].map(({ styleToken, ...instance }) => instance);
 let settingsStore = null;
@@ -52,9 +52,7 @@ function publishDiscovery() {
 }
 
 function normalizeService(service) {
-  const addresses = Array.isArray(service.addresses) ? service.addresses : [];
-  const address = addresses.find((item) => net.isIPv4(item) && !item.startsWith('169.254.'))
-    || service.host;
+  const address=selectAddress(service);
   if (!address || !Number.isInteger(service.port)) return null;
 
   const displayId = String((service.txt && service.txt.displayId) ?? '');
@@ -149,30 +147,9 @@ function requestWorshipDisplayProfiles(key,method='GET',id=null,body=null) {
   });
 }
 
-function startDiscovery() {
-  if (browser) browser.stop();
-  if (bonjour) bonjour.destroy();
-  discovered.clear();
-  bonjour = new Bonjour((error) => console.warn('[discovery] mDNS error:', error.message));
-  browser = bonjour.find({ type: 'liturgia-display', protocol: 'tcp' });
-  browser.on('up', (service) => {
-    const item = normalizeService(service);
-    if (!item) return;
-    discovered.set(item.key, item);
-    publishDiscovery();
-  });
-  browser.on('down', (service) => {
-    const item = normalizeService(service);
-    if (item) discovered.delete(item.key);
-    else {
-      for (const [key, known] of discovered) {
-        if (known.name === service.name) discovered.delete(key);
-      }
-    }
-    publishDiscovery();
-  });
-  browser.start();
-  publishDiscovery();
+function startDiscovery(){
+  if(!discovery)discovery=createDiscovery({Bonjour,normalize:normalizeService,onChange:items=>{discovered.clear();for(const [key,item] of items)discovered.set(key,item);publishDiscovery();},onError:error=>console.warn('[discovery] mDNS error:',error.message)});
+  discovery.start();
 }
 
 function createWindow() {
@@ -462,6 +439,7 @@ app.whenReady().then(() => {
     const mime = /\.png$/i.test(imagePath) ? 'image/png' : /\.webp$/i.test(imagePath) ? 'image/webp' : /\.gif$/i.test(imagePath) ? 'image/gif' : 'image/jpeg';
     return `data:${mime};base64,${(await fs.promises.readFile(imagePath)).toString('base64')}`;
   });
+  session.defaultSession.setPermissionCheckHandler((contents,permission,origin,details)=>permission==='media'&&contents===mainWindow?.webContents&&details?.isMainFrame!==false&&String(contents.getURL()).startsWith('file:')&&(origin==='file://' || origin==='file:' || origin==='null'));
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
     callback(permission === 'media');
   });
@@ -470,7 +448,7 @@ app.whenReady().then(() => {
     return publicInstances();
   });
   ipcMain.handle('worship:refresh', () => {
-    if (browser) browser.update();
+    discovery?.refresh();
     return publicInstances();
   });
   ipcMain.handle('worship:instances', () => publicInstances());
@@ -502,8 +480,7 @@ app.on('before-quit', (event) => {
     return;
   }
   wirelessServer?.stop();
-  if (browser) browser.stop();
-  if (bonjour) bonjour.destroy();
+  discovery?.stop();
 });
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

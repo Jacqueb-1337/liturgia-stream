@@ -60,11 +60,12 @@ function normalizeDeviceConfig(d={}){
  d=d||{};
  const result={cameraId:String(d.cameraId||'').slice(0,512),microphoneId:String(d.microphoneId||'').slice(0,512)};
  if(Array.isArray(d.cameraIds))result.cameraIds=[...new Set(d.cameraIds.map(x=>String(x).slice(0,512)).filter(Boolean))].slice(0,12);
+ if(Array.isArray(d.cameraIdentities))result.cameraIdentities=d.cameraIdentities.filter(x=>x?.id).slice(0,12).map(x=>({id:String(x.id).slice(0,512),label:String(x.label||'').slice(0,240),groupId:String(x.groupId||'').slice(0,512)}));
  if(Array.isArray(d.wirelessCameras))result.wirelessCameras=require('./wirelessCameraServer').normalizeSlots(d.wirelessCameras);
  const gain=x=>Number.isFinite(Number(x))?Math.max(0,Math.min(1,Number(x))):1;
  if(Array.isArray(d.audioInputs)||result.wirelessCameras?.length||wirelessAudio.isAudio(result.microphoneId)){
   const inputs=Array.isArray(d.audioInputs)?d.audioInputs:result.microphoneId&&!wirelessAudio.isAudio(result.microphoneId)?[{id:result.microphoneId,label:'Microphone',gain:1,muted:false}]:[];
-  const normalized=inputs.filter(x=>x?.id).map(x=>({id:String(x.id).slice(0,512),label:String(x.label||'Microphone').slice(0,120),gain:gain(x.gain),muted:x.muted===true,...(x.monitor===true?{monitor:true}:{}),...(x.effects?{effects:normalizeEffects(x.effects)}:{})}));
+  const normalized=inputs.filter(x=>x?.id).map(x=>({id:String(x.id).slice(0,512),label:String(x.label||'Microphone').slice(0,120),...(x.groupId?{groupId:String(x.groupId).slice(0,512)}:{}),gain:gain(x.gain),muted:x.muted===true,...(x.monitor===true?{monitor:true}:{}),...(x.effects?{effects:normalizeEffects(x.effects)}:{})}));
   result.audioInputs=wirelessAudio.reconcile(normalized,result.wirelessCameras);
   if(!result.audioInputs.some(i=>i.id===result.microphoneId))result.microphoneId=result.audioInputs[0]?.id||'';
  }
@@ -72,7 +73,7 @@ function normalizeDeviceConfig(d={}){
  if(Array.isArray(d.audioOutputs)||Array.isArray(d.monitorOutputIds)){
   const raw=Array.isArray(d.audioOutputs)?d.audioOutputs:d.monitorOutputIds.map(id=>({id,monitor:true}));
   const seen=new Set();result.audioOutputs=[];
-  for(const x of raw){if(!x||typeof x.id!=='string'||!x.id||x.id.length>512||seen.has(x.id))continue;seen.add(x.id);result.audioOutputs.push({id:x.id,label:String(x.label||'Audio output').slice(0,120),monitor:x.monitor===true});if(result.audioOutputs.length>=8)break;}
+  for(const x of raw){if(!x||typeof x.id!=='string'||!x.id||x.id.length>512||seen.has(x.id))continue;seen.add(x.id);result.audioOutputs.push({id:x.id,label:String(x.label||'Audio output').slice(0,120),...(x.groupId?{groupId:String(x.groupId).slice(0,512)}:{}),monitor:x.monitor===true});if(result.audioOutputs.length>=8)break;}
  }
  if(d.masterMonitor===true)result.masterMonitor=true;
  if(d.masterGain!=null)result.masterGain=gain(d.masterGain);

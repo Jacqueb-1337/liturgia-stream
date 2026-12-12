@@ -1,0 +1,5 @@
+const {reconcile}=require('../cameraIdentity');
+const camera=(deviceId,label='iCatch V57',groupId='group')=>({deviceId,label,groupId});
+test('migrates stale legacy ids to a sole camera and deduplicates',()=>{const r=reconcile({cameraId:'old',cameraIds:['old','second']},[camera('new')]);expect(r.cameraId).toBe('new');expect(r.cameraIds).toEqual(['new']);expect({...r.remap}).toEqual({old:'new',second:'new'});expect(r.cameraIdentities[0].label).toBe('iCatch V57');});
+test('reconnects a named camera after device ID changes and retains wireless',()=>{const r=reconcile({cameraId:'old',cameraIds:['old','wireless:phone'],cameraIdentities:[{id:'old',label:'iCatch V57',groupId:'old-group'}]},[camera('new'),camera('other','Other')]);expect(r.cameraIds).toEqual(['new','wireless:phone']);});
+test('retains offline named devices and does not guess between multiple cameras',()=>{expect(reconcile({cameraId:'old',cameraIdentities:[{id:'old',label:'Missing'}]},[camera('new'),camera('other','Other')]).cameraIds).toEqual(['old']);expect(reconcile({cameraId:'legacy'},[camera('new'),camera('other','Other')]).cameraId).toBe('legacy');});
