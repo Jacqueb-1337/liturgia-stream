@@ -248,11 +248,18 @@ function drawCover(ctx, source, x, y, width, height) {
   ctx.drawImage(source, (sourceWidth - cropWidth) / 2, (sourceHeight - cropHeight) / 2, cropWidth, cropHeight, x, y, width, height);
 }
 
+function cameraEffectFilter(id){
+ return window.streamVideoEffects.filter(window.streamVideoEffects.forDevice(selectedDevices.videoEffects,id));
+}
+function drawCameraCover(ctx,source,id,x,y,w,h){
+ ctx.save();try{ctx.filter=cameraEffectFilter(id);drawCover(ctx,source,x,y,w,h);}finally{ctx.restore();}
+}
 function drawCustomLayer(ctx, layer) {
   if (!layer.visible) return;
   ctx.save();
   ctx.globalAlpha = layer.opacity;
   ctx.filter = `brightness(${layer.brightness ?? 100}%) contrast(${layer.contrast ?? 100}%) saturate(${layer.saturation ?? 100}%) hue-rotate(${layer.hue ?? 0}deg)`;
+  if(layer.type==='camera')ctx.filter=window.streamVideoEffects.combine(cameraEffectFilter(layer.deviceId||selectedDevices.cameraId||cameraIds()[0]),ctx.filter);
   ctx.beginPath();
   ctx.rect(layer.x, layer.y, layer.width, layer.height);
   ctx.clip();
@@ -310,7 +317,7 @@ function paintSceneContent(ctx, scene,W,H) {
   const programActive = scene.programVisible && programFrame;
   const cameraActive = scene.cameraVisible && cameraStream && sceneCameraPreview.readyState >= 2;
   if (programActive) drawContain(ctx, programFrame, 0, 0, W, H);
-  else if (cameraActive) drawCover(ctx, sceneCameraPreview, 0, 0, W, H);
+  else if (cameraActive) drawCameraCover(ctx, sceneCameraPreview, selectedDevices.cameraId, 0, 0, W, H);
   if (programActive && cameraActive) {
     const width = Math.round(W * .32);
     const height = Math.round(width * 9 / 16);
@@ -322,7 +329,7 @@ function paintSceneContent(ctx, scene,W,H) {
     ctx.fillStyle = '#fff';
     ctx.fillRect(x - 4, y - 4, width + 8, height + 8);
     ctx.restore();
-    drawCover(ctx, sceneCameraPreview, x, y, width, height);
+    drawCameraCover(ctx, sceneCameraPreview, selectedDevices.cameraId, x, y, width, height);
   }
 }
 
@@ -1265,6 +1272,7 @@ async function refreshVideoDevicesInner() {
   const before=JSON.stringify([selectedDevices.cameraId,selectedDevices.cameraIds,selectedDevices.cameraIdentities]);
   const r=window.cameraIdentity.reconcile(selectedDevices,cameras);
   selectedDevices.cameraId=r.cameraId;selectedDevices.cameraIds=r.cameraIds;selectedDevices.cameraIdentities=r.cameraIdentities;
+  if(Object.keys(r.remap).length&&selectedDevices.videoEffects)selectedDevices.videoEffects=window.streamVideoEffects.remap(selectedDevices.videoEffects,r.remap);
   let changed=false;
   for(const scene of [...scenes,...(liveSceneSnapshot?[liveSceneSnapshot]:[])])for(const layer of scene.layers||[]){
    if(layer.type==='camera'&&r.remap[layer.deviceId]){layer.deviceId=r.remap[layer.deviceId];changed=true;}

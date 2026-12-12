@@ -1463,3 +1463,8 @@ button.morph-select[hidden]{display:none!important}
 
 /* A morph owns the complete button surface until its final frame. */
 [data-morph-owned]{opacity:0!important;visibility:hidden!important;transition:none!important}
+
+/* Video inserts use the same rack and morphing card as audio inserts. */
+.device-fx-overlay #video-effects-rack{position:absolute;inset:0;margin:0;border:0;background:transparent;padding:14px 16px 10px 12px;border-radius:0;overflow:auto;box-sizing:border-box;scrollbar-gutter:stable}
+.video-fx-preview{display:block;width:100%;max-height:clamp(64px,27vh,300px);object-fit:contain;background:#111;border-radius:8px;margin-bottom:10px}.video-fx-preview[hidden]{display:none}
+#video-effects-rack .fx-field{grid-template-columns:minmax(65px,1fr) minmax(50px,2fr) 66px}

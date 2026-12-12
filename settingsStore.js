@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const {normalize:normalizeEffects}=require('./audioEffects');
 const wirelessAudio=require('./wirelessAudioSlots');
+const videoEffects=require('./videoEffects');
 const { normalizedEncoderChoice } = require('./ffmpegRuntime');
 const { normalizedRenderingGpu } = require('./windowsGpuPreference');
 
@@ -60,6 +61,7 @@ function normalizeDeviceConfig(d={}){
  d=d||{};
  const result={cameraId:String(d.cameraId||'').slice(0,512),microphoneId:String(d.microphoneId||'').slice(0,512)};
  if(Array.isArray(d.cameraIds))result.cameraIds=[...new Set(d.cameraIds.map(x=>String(x).slice(0,512)).filter(Boolean))].slice(0,12);
+ if(Array.isArray(d.videoEffects))result.videoEffects=videoEffects.normalizeDevices(d.videoEffects);
  if(Array.isArray(d.cameraIdentities))result.cameraIdentities=d.cameraIdentities.filter(x=>x?.id).slice(0,12).map(x=>({id:String(x.id).slice(0,512),label:String(x.label||'').slice(0,240),groupId:String(x.groupId||'').slice(0,512)}));
  if(Array.isArray(d.wirelessCameras))result.wirelessCameras=require('./wirelessCameraServer').normalizeSlots(d.wirelessCameras);
  const gain=x=>Number.isFinite(Number(x))?Math.max(0,Math.min(1,Number(x))):1;
