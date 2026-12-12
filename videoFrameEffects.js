@@ -1,10 +1,10 @@
 (() => {
 'use strict';
-const api=window.streamVideoEffects,states=new Map(),buffers=new Map();
+const api=window.streamVideoEffects,states=new Map();
 const canvas=()=>document.createElement('canvas');
 const resize=(c,w,h)=>{if(c.width!==w||c.height!==h){c.width=w;c.height=h;}return c;};
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-const surface=canvas(),gl=surface.getContext('webgl2',{alpha:true,premultipliedAlpha:false,preserveDrawingBuffer:true,antialias:false});
+const surface=canvas();let gl=null;
 let shader=null,tex=null,lutTex=null,uniforms={},lutKey=null;
 const vertex='#version 300 es\nin vec2 pos;out vec2 uv;void main(){uv=vec2((pos.x+1.0)*.5,(1.0-pos.y)*.5);gl_Position=vec4(pos,0,1);}';
 const fragment=`#version 300 es
@@ -31,6 +31,7 @@ void main(){
  outColor=vec4(clamp(rgb,0.0,1.0),c.a);
 }`;
 function init(){
+ if(!gl)gl=surface.getContext('webgl2',{alpha:true,premultipliedAlpha:false,preserveDrawingBuffer:true,antialias:false});
  if(!gl||gl.isContextLost())throw Error('WebGL2 unavailable for advanced video effects');
  if(shader)return;
  const compile=(type,code)=>{const s=gl.createShader(type);gl.shaderSource(s,code);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;};
@@ -70,10 +71,10 @@ function process(id,source,chain){
  const w=source.videoWidth||source.width,h=source.videoHeight||source.height;if(!w||!h)return source;
  let s=states.get(id);if(!s){s={a:canvas(),b:canvas(),output:canvas(),effects:new Map()};states.set(id,s);}
  const now=performance.now(),signature=chain;
- if(s.source===source&&s.signature===signature&&s.time===source.currentTime&&now-s.last<40)return s.output;
+ if(s.source===source&&s.signature===signature&&s.time===source.currentTime&&now-s.last<40)return s.error?source:s.output;
  if(s.source!==source){s.effects.clear();s.source=source;}
  s.signature=signature;s.time=source.currentTime;s.last=now;
- const width=Math.min(w,1920),height=Math.max(1,Math.round(h*width/w));resize(s.a,width,height);resize(s.b,width,height);resize(s.output,width,height);
+ const scale=Math.min(1,1920/w,1080/h),width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));resize(s.a,width,height);resize(s.b,width,height);resize(s.output,width,height);
  let input=source,dest=s.a;const active=new Set();let delayCount=0;
  try{
  for(const f of chain){if(!f.enabled)continue;const n=f.value/100,c=dest.getContext('2d');c.clearRect(0,0,width,height);
@@ -88,7 +89,7 @@ function process(id,source,chain){
  case 'chroma':gpu(input,dest,6,[n,f.softness/100,f.spill/100,0],f.color.slice(1).match(/../g).map(x=>parseInt(x,16)/255));break;
  case 'lut':if(!f.lut)continue;gpu(input,dest,7,[n,f.lut.size,0,0],[0,1,0],f.lut);break;
  case 'lens':gpu(input,dest,8,[n,0,0,0]);break;
- case 'transform':{const rad=f.value*Math.PI/180,quarter=Math.abs(f.value)%180===90,k=quarter?Math.min(width/height,height/width):1;c.save();c.translate(width/2,height/2);c.rotate(rad);c.scale((f.flipX?-1:1)*k,(f.flipY?-1:1)*k);c.drawImage(input,-width/2,-height/2,width,height);c.restore();break;}
+ case 'transform':{const rad=f.value*Math.PI/180,cs=Math.abs(Math.cos(rad)),sn=Math.abs(Math.sin(rad)),k=Math.min(width/(width*cs+height*sn),height/(width*sn+height*cs));c.save();c.translate(width/2,height/2);c.rotate(rad);c.scale((f.flipX?-1:1)*k,(f.flipY?-1:1)*k);c.drawImage(input,-width/2,-height/2,width,height);c.restore();break;}
  case 'stabilize':{const cur=small(input,e),delta=e.prev?motion(cur,e.prev):[0,0];e.prev=cur;e.x=clamp((e.x||0)*.9+delta[0]/64,-.08,.08);e.y=clamp((e.y||0)*.9+delta[1]/36,-.08,.08);const z=1+.18*n;c.drawImage(input,(1-z)*width/2-e.x*n*width,(1-z)*height/2-e.y*n*height,width*z,height*z);break;}
  case 'delay':if(++delayCount>1){c.drawImage(input,0,0,width,height);break;}delay(input,dest,e,f.value,now);break;
  case 'exposure':{const q=small(input,e),avg=q.reduce((sum,x)=>sum+x,0)/q.length,target=f.target/100;const gain=clamp(target/Math.max(.08,avg),.5,2.5);e.gain=e.gain===undefined?1:e.gain*.92+gain*.08;gpu(input,dest,9,[1+(e.gain-1)*n,0,0,0]);break;}
@@ -100,7 +101,7 @@ function process(id,source,chain){
  }
  for(const k of s.effects.keys())if(!active.has(k))s.effects.delete(k);
  const out=s.output.getContext('2d');out.clearRect(0,0,width,height);out.drawImage(input,0,0,width,height);s.error='';return s.output;
- }catch(error){s.error=error.message;s.effects.clear();return source;}
+ }catch(error){if(s.error!==error.message){console.warn('Video FX bypassed:',id,error.message);const msg=document.getElementById('video-message');if(msg)msg.textContent='Advanced video effects bypassed: '+error.message;}s.error=error.message;s.effects.clear();return source;}
 }
 function prune(){const now=performance.now();for(const [id,s] of states)if(now-s.last>2000)states.delete(id);}
 setInterval(prune,1000);
