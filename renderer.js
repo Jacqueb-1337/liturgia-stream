@@ -1185,6 +1185,7 @@ async function loadWorshipStyles(key) {
 }
 
 function connectToInstance(key) {
+  void window.liturgiaStream.selectNetworkDock('').catch(console.warn);
   const instance = instancesByKey.get(key);
   if (!instance) return;
   const previous=selectedInstanceKey;
@@ -1210,7 +1211,7 @@ function connectToInstance(key) {
     else if (event.data instanceof ArrayBuffer) acceptProgramFrame(new Blob([event.data], { type: 'image/jpeg' }));
   };
   socket.onopen = () => {
-    if (programSocket === socket) renderInstances([...instancesByKey.values()]);
+    if (programSocket === socket){void window.liturgiaStream.selectNetworkDock(key).catch(console.warn);renderInstances([...instancesByKey.values()]);}
   };
   socket.onerror = () => {
     if (programSocket === socket) worshipStatus.textContent = 'Connecting to Liturgia Program';
@@ -1218,6 +1219,7 @@ function connectToInstance(key) {
   socket.onclose = () => {
     if (programSocket !== socket || selectedInstanceKey !== key) return;
     programSocket = null;
+    void window.liturgiaStream.selectNetworkDock('').catch(console.warn);
     headerStatus.classList.remove('connected');
     worshipStatus.textContent = 'Reconnecting to Liturgia Program…';
     window.setTimeout(() => {
@@ -1232,6 +1234,7 @@ function renderInstances(items) {
   const list = [...instancesByKey.values()];
   if (selectedInstanceKey && !instancesByKey.has(selectedInstanceKey)) {
     selectedInstanceKey = '';
+    void window.liturgiaStream.selectNetworkDock('').catch(console.warn);
     programProfiles=[];
     programProfileOwnerKey='';
     if (programSocket) programSocket.close();
