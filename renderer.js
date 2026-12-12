@@ -251,15 +251,15 @@ function drawCover(ctx, source, x, y, width, height) {
 function cameraEffectFilter(id){
  return window.streamVideoEffects.filter(window.streamVideoEffects.forDevice(selectedDevices.videoEffects,id));
 }
+function processedCamera(source,id){const chain=window.streamVideoEffects.forDevice(selectedDevices.videoEffects,id);return window.videoFrameEffects.process(id,source,chain);}
 function drawCameraCover(ctx,source,id,x,y,w,h){
- ctx.save();try{ctx.filter=cameraEffectFilter(id);drawCover(ctx,source,x,y,w,h);}finally{ctx.restore();}
+ ctx.save();try{const frame=processedCamera(source,id);ctx.filter=frame===source?cameraEffectFilter(id):'none';drawCover(ctx,frame,x,y,w,h);}finally{ctx.restore();}
 }
 function drawCustomLayer(ctx, layer) {
   if (!layer.visible) return;
   ctx.save();
   ctx.globalAlpha = layer.opacity;
   ctx.filter = `brightness(${layer.brightness ?? 100}%) contrast(${layer.contrast ?? 100}%) saturate(${layer.saturation ?? 100}%) hue-rotate(${layer.hue ?? 0}deg)`;
-  if(layer.type==='camera')ctx.filter=window.streamVideoEffects.combine(cameraEffectFilter(layer.deviceId||selectedDevices.cameraId||cameraIds()[0]),ctx.filter);
   ctx.beginPath();
   ctx.rect(layer.x, layer.y, layer.width, layer.height);
   ctx.clip();
@@ -273,8 +273,9 @@ function drawCustomLayer(ctx, layer) {
     const incoming=(layer.type === 'program' || layer.type === 'widgets') && programSocket?.readyState===WebSocket.OPEN
       ? programReceivers.get(layer.id)?.frame : null;
     if (layer.type === 'program' && incoming) rememberProgramFrame(layer,incoming);
-    const source = incoming || (layer.type==='program' && layer.offlineMode==='preserve' ? offlineProgramImages.get(layer.id) : null) || (layer.type === 'camera' ?
+    let source = incoming || (layer.type==='program' && layer.offlineMode==='preserve' ? offlineProgramImages.get(layer.id) : null) || (layer.type === 'camera' ?
       cameraForLayer(layer) : layer.type==='image'?imageCache.get(layer.imagePath):null);
+    if(source&&layer.type==='camera'){const id=layer.deviceId||selectedDevices.cameraId||cameraIds()[0],frame=processedCamera(source,id);if(frame===source)ctx.filter=window.streamVideoEffects.combine(cameraEffectFilter(id),ctx.filter);source=frame;}
     if (!source && layer.type==='camera' && window.wirelessCameras?.is(layer.deviceId||selectedDevices.cameraId||cameraIds()[0])) {ctx.fillStyle='#000';ctx.fillRect(layer.x,layer.y,layer.width,layer.height);}
     if (!source && layer.type==='program' && layer.offlineMode==='placeholder' && layer.offlineText) {
       ctx.fillStyle='#ffffff';ctx.font='600 52px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';

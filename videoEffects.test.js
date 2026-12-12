@@ -15,3 +15,16 @@ describe('camera effect chains',()=>{
   expect(fx.withChain(rows,'cam1',[])).toEqual([]);
  });
 });
+
+describe('advanced video effects',()=>{
+ test('normalizes advanced parameters and preserves bypass',()=>{
+  const [f,g]=fx.normalizeChain([{id:'a',type:'chroma',color:'bad',softness:0,spill:999},{id:'b',type:'gamma',value:1.5,enabled:false}]);
+  expect([f.color,f.softness,f.spill]).toEqual(['#00ff00',1,100]);expect(g.enabled).toBe(false);
+ });
+ test('advanced effects do not create invalid CSS filters',()=>{
+  const c=fx.normalizeChain([{id:'g',type:'gamma',value:1.3},{id:'b',type:'brightness',value:125}]);expect(fx.advanced(c)).toBe(true);expect(fx.filter(c)).toBe('brightness(125%)');
+ });
+ test('parses a valid identity cube and rejects incomplete LUTs',()=>{
+  const c=fx.parseCube('LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1');expect(c.size).toBe(2);expect(fx.validLut(c)).toBe(true);expect(()=>fx.parseCube('LUT_3D_SIZE 2\n0 0 0')).toThrow();
+ });
+});
