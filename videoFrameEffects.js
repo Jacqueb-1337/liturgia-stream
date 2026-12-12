@@ -77,7 +77,7 @@ function process(id,source,chain){
  const scale=Math.min(1,1920/w,1080/h),width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));resize(s.a,width,height);resize(s.b,width,height);resize(s.output,width,height);
  let input=source,dest=s.a;const active=new Set();let delayCount=0;
  try{
- for(const f of chain){if(!f.enabled)continue;const n=f.value/100,c=dest.getContext('2d');c.clearRect(0,0,width,height);
+ for(const f of chain){if(!api.active(f))continue;const n=f.value/100,c=dest.getContext('2d');c.clearRect(0,0,width,height);
  let e=s.effects.get(f.id);if(!e){e={};s.effects.set(f.id,e);}active.add(f.id);
  const basic=api.types[f.type][7];if(basic){c.filter=api.filter([f]);c.drawImage(input,0,0,width,height);c.filter='none';}
  else switch(f.type){
@@ -89,6 +89,12 @@ function process(id,source,chain){
  case 'chroma':gpu(input,dest,6,[n,f.softness/100,f.spill/100,0],f.color.slice(1).match(/../g).map(x=>parseInt(x,16)/255));break;
  case 'lut':if(!f.lut)continue;gpu(input,dest,7,[n,f.lut.size,0,0],[0,1,0],f.lut);break;
  case 'lens':gpu(input,dest,8,[n,0,0,0]);break;
+ case 'crop':case 'pan':case 'zoom':case 'position':case 'aspect':{
+  const sw=input.videoWidth||input.width,sh=input.videoHeight||input.height;
+  const pan=f.type==='crop'?chain.find(x=>x.type==='pan'&&x.cropId===f.id):null;
+  const {src,dst}=api.framing(f,sw,sh,width,height,pan);
+  c.drawImage(input,src.x,src.y,src.w,src.h,dst.x,dst.y,dst.w,dst.h);break;
+ }
  case 'transform':{const rad=f.value*Math.PI/180,cs=Math.abs(Math.cos(rad)),sn=Math.abs(Math.sin(rad)),k=Math.min(width/(width*cs+height*sn),height/(width*sn+height*cs));c.save();c.translate(width/2,height/2);c.rotate(rad);c.scale((f.flipX?-1:1)*k,(f.flipY?-1:1)*k);c.drawImage(input,-width/2,-height/2,width,height);c.restore();break;}
  case 'stabilize':{const cur=small(input,e),delta=e.prev?motion(cur,e.prev):[0,0];e.prev=cur;e.x=clamp((e.x||0)*.9+delta[0]/64,-.08,.08);e.y=clamp((e.y||0)*.9+delta[1]/36,-.08,.08);const z=1+.18*n;c.drawImage(input,(1-z)*width/2-e.x*n*width,(1-z)*height/2-e.y*n*height,width*z,height*z);break;}
  case 'delay':if(++delayCount>1){c.drawImage(input,0,0,width,height);break;}delay(input,dest,e,f.value,now);break;

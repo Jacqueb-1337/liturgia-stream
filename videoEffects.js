@@ -17,7 +17,12 @@ const types=Object.freeze({
  chroma:['Chroma key','eye-dropper',0,100,1,25,'%'],
  lut:['LUT / color grade','palette',0,100,1,100,'%'],
  lens:['Lens correction','bullseye',-100,100,1,0,'%'],
- transform:['Flip and rotation','rotate',-180,180,90,0,'°'],
+ transform:['Flip and rotation','rotate',-180,180,1,0,'°'],
+ crop:['Crop / framing','crop',0,100,1,100,'%'],
+ pan:['Pan / tilt','arrows-up-down-left-right',0,100,1,0,'%'],
+ zoom:['Digital zoom','magnifying-glass-plus',100,500,1,100,'%'],
+ position:['Position and scale','up-right-and-down-left-from-center',10,300,1,100,'%'],
+ aspect:['Aspect ratio','expand',0,1,1,0,''],
  stabilize:['Digital stabilization','video',0,100,1,50,'%'],
  delay:['Video delay','clock',0,1000,10,100,' ms'],
  exposure:['Automatic exposure','sun',0,100,1,50,'%'],
@@ -35,12 +40,23 @@ function normalizeChain(raw){
   if(f.type==='curves')for(const k of ['red','green','blue'])item[k]=bounded(f[k],0,100,50);
   if(f.type==='chroma'){item.color=typeof f.color==='string'&&/^#[0-9a-f]{6}$/i.test(f.color)?f.color:'#00ff00';item.softness=bounded(f.softness,1,100,15);item.spill=bounded(f.spill,0,100,50);}
   if(f.type==='transform'){item.flipX=f.flipX===true;item.flipY=f.flipY===true;}
+  if(f.type==='crop'){
+   item.width=bounded(f.width,5,100,100);item.height=bounded(f.height,5,100,100);
+   item.mode=['fit','fill','mask','stretch'].includes(f.mode)?f.mode:'fit';
+  }
+  if(['pan','zoom','position'].includes(f.type)){item.x=bounded(f.x,-100,100,0);item.y=bounded(f.y,-100,100,0);}
+  if(f.type==='pan'&&typeof f.cropId==='string'&&f.cropId.length<=100)item.cropId=f.cropId;
+  if(f.type==='position')item.scaleY=bounded(f.scaleY,10,300,item.value);
+  if(f.type==='aspect'){item.ratio=['original','16:9','4:3','1:1','9:16','21:9'].includes(f.ratio)?f.ratio:'original';item.mode=f.mode==='fit'?'fit':'fill';}
   if(f.type==='exposure')item.target=bounded(f.target,10,80,45);
   if(f.type==='lut'&&validLut(f.lut)){item.lut=f.lut;item.label=String(f.label||'Imported LUT').slice(0,100);}
   result.push(item);
   if(result.length>=64)break;
  }
- return result;
+ // A linked pan is kept immediately after its crop. Dragging a crop moves its pair.
+ const crops=new Set(result.filter(f=>f.type==='crop').map(f=>f.id)),links=new Map();
+ for(const f of result){if(f.type==='pan'&&f.cropId){if(crops.has(f.cropId)&&!links.has(f.cropId))links.set(f.cropId,f);else delete f.cropId;}}
+ return result.filter(f=>!f.cropId).flatMap(f=>links.has(f.id)?[f,links.get(f.id)]:[f]);
 }
 function normalizeDevices(raw){
  const result=[],seen=new Set();
@@ -68,6 +84,64 @@ function parseCube(text){
  if(!size||data.length!==size**3*3||max.some((v,i)=>v<=min[i]))throw Error('Invalid LUT dimensions or domain');
  let bytes='';for(let i=0;i<data.length;i+=4096)bytes+=String.fromCharCode(...data.slice(i,i+4096));return {size,min,max,data:btoa(bytes)};
 }
-function advanced(chain){return (chain||[]).some(f=>f.enabled&&types[f.type]&&!types[f.type][7]&&(f.type!=='lut'||f.lut));}
-return {types,normalizeChain,normalizeDevices,forDevice,withChain,remap,filter,combine,advanced,parseCube,validLut};
+const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+function active(f){
+ if(!f.enabled||!Object.hasOwn(types,f.type))return false;
+ switch(f.type){
+ case 'crop':return f.width!==100||f.height!==100;
+ case 'pan':return !f.cropId&&!!(f.x||f.y);
+ case 'zoom':return f.value!==100;
+ case 'position':return f.value!==100||f.scaleY!==100||!!(f.x||f.y);
+ case 'aspect':return f.ratio!=='original';
+ case 'transform':return !!(f.value||f.flipX||f.flipY);
+ case 'lut':return !!f.lut&&f.value!==0;
+ default:return true;
+ }
+}
+function advanced(chain){return (chain||[]).some(f=>active(f)&&!types[f.type][7]);}
+function cropBox(crop,pan){
+ const w=clamp(crop.width/100,.05,1),h=clamp(crop.height/100,.05,1),x=pan?.enabled?pan.x/100:0,y=pan?.enabled?pan.y/100:0;
+ return {x:(1-w)*(1+x)/2,y:(1-h)*(1+y)/2,w,h};
+}
+function boxSettings(box){
+ const w=clamp(box.w,.05,1),h=clamp(box.h,.05,1),x=clamp(box.x,0,1-w),y=clamp(box.y,0,1-h);
+ return {width:w*100,height:h*100,x:1-w>1e-7?clamp((2*x/(1-w)-1)*100,-100,100):0,y:1-h>1e-7?clamp((2*y/(1-h)-1)*100,-100,100):0};
+}
+function resizeBox(box,handle,dx,dy){
+ let l=box.x,r=box.x+box.w,t=box.y,b=box.y+box.h;
+ if(handle==='move')return {x:clamp(l+dx,0,1-box.w),y:clamp(t+dy,0,1-box.h),w:box.w,h:box.h};
+ if(handle.includes('w'))l=clamp(l+dx,0,r-.05);
+ if(handle.includes('e'))r=clamp(r+dx,l+.05,1);
+ if(handle.includes('n'))t=clamp(t+dy,0,b-.05);
+ if(handle.includes('s'))b=clamp(b+dy,t+.05,1);
+ return {x:l,y:t,w:r-l,h:b-t};
+}
+function mapRect(sw,sh,x,y,w,h,mode='fit'){
+ const src={x:0,y:0,w:sw,h:sh},dst={x,y,w,h};
+ if(mode==='fill'){const k=Math.max(w/sw,h/sh);src.w=w/k;src.h=h/k;src.x=(sw-src.w)/2;src.y=(sh-src.h)/2;}
+ else if(mode==='fit'){const k=Math.min(w/sw,h/sh);dst.w=sw*k;dst.h=sh*k;dst.x=x+(w-dst.w)/2;dst.y=y+(h-dst.h)/2;}
+ return {src,dst};
+}
+function framing(f,sw,sh,w,h,pan){
+ if(f.type==='crop'){
+  const b=cropBox(f,pan),x=sw*b.x,y=sh*b.y,cw=sw*b.w,ch=sh*b.h;
+  if(f.mode==='mask')return {src:{x,y,w:cw,h:ch},dst:{x:b.x*w,y:b.y*h,w:b.w*w,h:b.h*h}};
+  const r=mapRect(cw,ch,0,0,w,h,f.mode);r.src.x+=x;r.src.y+=y;return r;
+ }
+ if(f.type==='zoom'){
+  const cw=sw*100/f.value,ch=sh*100/f.value;
+  return {src:{x:(sw-cw)*(f.x+100)/200,y:(sh-ch)*(f.y+100)/200,w:cw,h:ch},dst:{x:0,y:0,w,h}};
+ }
+ if(f.type==='pan'||f.type==='position'){
+  const dw=f.type==='pan'?w:w*f.value/100,dh=f.type==='pan'?h:h*f.scaleY/100;
+  return {src:{x:0,y:0,w:sw,h:sh},dst:{x:(w-dw)/2+w*f.x/100,y:(h-dh)/2+h*f.y/100,w:dw,h:dh}};
+ }
+ if(f.type==='aspect'){
+  const [rw,rh]=f.ratio.split(':').map(Number);const ratio=rw/rh;if(!Number.isFinite(ratio)||ratio<=0)return mapRect(sw,sh,0,0,w,h,'stretch');
+  const vw=Math.min(w,h*ratio),vh=vw/ratio;
+  return mapRect(sw,sh,(w-vw)/2,(h-vh)/2,vw,vh,f.mode);
+ }
+ return mapRect(sw,sh,0,0,w,h,'stretch');
+}
+return {types,normalizeChain,normalizeDevices,forDevice,withChain,remap,filter,combine,advanced,active,cropBox,boxSettings,resizeBox,framing,parseCube,validLut};
 });

@@ -28,3 +28,25 @@ describe('advanced video effects',()=>{
   const c=fx.parseCube('LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1');expect(c.size).toBe(2);expect(fx.validLut(c)).toBe(true);expect(()=>fx.parseCube('LUT_3D_SIZE 2\n0 0 0')).toThrow();
  });
 });
+
+describe('camera framing',()=>{
+ test('linked pan stays adjacent and crop bounds are normalized',()=>{
+  const c=fx.normalizeChain([{id:'p',type:'pan',cropId:'c',x:200,y:-200},{id:'b',type:'brightness'},{id:'c',type:'crop',width:0,height:50}]);
+  expect(c.map(f=>f.id)).toEqual(['b','c','p']);expect([c[1].width,c[2].x,c[2].y]).toEqual([5,100,-100]);
+ });
+ test('dragging box changes pan and preserves dimensions',()=>{
+  const box=fx.resizeBox({x:.25,y:.25,w:.5,h:.5},'move',.25,-.25),s=fx.boxSettings(box);
+  expect(s).toEqual({width:50,height:50,x:100,y:-100});expect(fx.cropBox({width:50,height:50},{enabled:true,x:100,y:-100})).toEqual(box);
+ });
+ test('crop corner clamps to frame and minimum size',()=>{
+  const box=fx.resizeBox({x:.25,y:.25,w:.5,h:.5},'nw',-2,2);expect(box.x).toBe(0);expect(box.w).toBe(.75);expect(Math.round(box.h*100)).toBe(5);
+ });
+ test('crop uses exact input region and preserves proportions in fit mode',()=>{
+  const r=fx.framing({type:'crop',width:50,height:50,mode:'fit'},1920,1080,1920,1080,{enabled:true,x:100,y:-100});
+  expect(r.src).toEqual({x:960,y:0,w:960,h:540});expect(r.dst).toEqual({x:0,y:0,w:1920,h:1080});
+ });
+ test('neutral framing stays on fast path and linked pan bypass centers crop',()=>{
+  const c=fx.normalizeChain([{id:'c',type:'crop'},{id:'p',type:'pan',cropId:'c',x:100}]);expect(fx.advanced(c)).toBe(false);
+  expect(fx.cropBox({width:50,height:50},{enabled:false,x:100,y:100})).toEqual({x:.25,y:.25,w:.5,h:.5});
+ });
+});

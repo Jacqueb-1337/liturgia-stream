@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const api=window.streamVideoEffects,root=document.getElementById('video-effects-rack');
-let channel='',selected='',drag=null,epoch=0;
+let channel='',selected='',drag=null,epoch=0,framingView=null;
 const header=document.createElement('div');header.className='fx-rack-heading';
 const heading=document.createElement('div');heading.innerHTML='<p class="eyebrow">VIDEO SIGNAL CHAIN</p><h2>Effects rack</h2>';
 const status=document.createElement('small');status.setAttribute('role','status');header.append(heading,status);
@@ -14,7 +14,9 @@ function chain(){return api.forDevice(selectedDevices.videoEffects,channel);}
 function save(c,commit=true){if(!channel)return;selectedDevices.videoEffects=api.withChain(selectedDevices.videoEffects,channel,c);window.deviceCards?.updateCounts();if(commit)void saveDeviceSelections();}
 function change(id,patch,commit=true){save(chain().map(f=>f.id===id?{...f,...patch}:f),commit);}
 function button(label,fn){const b=document.createElement('button');b.type='button';b.className='button secondary';b.textContent=label;b.onclick=fn;return b;}
-function insert(type){if(chain().length>=64){status.textContent='Maximum 64 inserts per camera.';return;}const f={id:crypto.randomUUID(),type,value:api.types[type][5],enabled:true};save([...chain(),f]);selected=f.id;render();window.deviceCards?.expandEditor();}
+function insert(type){if(chain().length+(type==='crop'?2:1)>64){status.textContent='Maximum 64 inserts per camera.';return;}const f={id:crypto.randomUUID(),type,value:api.types[type][5],enabled:true};
+ if(type==='crop'){const pan={id:crypto.randomUUID(),type:'pan',cropId:f.id,enabled:true,value:0,x:0,y:0};save([f,pan,...chain()]);}
+ else save([...chain(),f]);selected=f.id;render();window.deviceCards?.expandEditor();}
 const menu=window.createSourceAddMenu(add,insert,{id:'video-effect-add-menu',label:'Add video effect',options:Object.entries(api.types).map(([k,[label,icon]])=>[k,label,icon]),width:300,matchAnchor:true});
 function render(){
  const c=chain();if(!c.some(f=>f.id===selected))selected='';grid.replaceChildren();
@@ -42,12 +44,21 @@ window.addEventListener('blur',cancelDrag);window.addEventListener('keydown',e=>
 
 function field(container,label,min,max,step,val,fn,unit=''){const row=document.createElement('label'),name=document.createElement('span'),input=document.createElement('input'),out=document.createElement('output');row.className='fx-field';name.textContent=label;input.type='range';input.min=min;input.max=max;input.step=step;input.value=val;input.setAttribute('aria-label',label);out.textContent=val+unit;input.oninput=()=>{const v=Number(input.value);out.textContent=v+unit;fn(v,false);};input.onchange=()=>fn(Number(input.value),true);row.append(name,input,out);container.append(row);}
 
-function renderEditor(f){editor.hidden=!f;editor.replaceChildren();if(!f)return;
+function renderEditor(f){framingView=null;editor.hidden=!f;editor.replaceChildren();if(!f)return;
  const [name,,min,max,step,initial,unit]=api.types[f.type];const h=document.createElement('div');h.className='fx-editor-heading';const title=document.createElement('strong');title.textContent=name;
  const toggle=button(f.enabled?'Bypass':'Enable',()=>{change(f.id,{enabled:!f.enabled});render();});toggle.setAttribute('aria-pressed',String(!f.enabled));
- h.append(title,toggle,button('Reset',()=>{const defaults=api.normalizeChain([{id:f.id,type:f.type,value:initial,enabled:f.enabled}])[0];if(f.type==='lut'&&f.lut){defaults.lut=f.lut;defaults.label=f.label;}save(chain().map(x=>x.id===f.id?defaults:x));render();}),button('Remove',()=>{save(chain().filter(x=>x.id!==f.id));selected='';render();}));editor.append(h);
- field(editor,name,min,max,step,f.value,(v,c)=>change(f.id,{value:v},c),unit);
+ h.append(title,toggle,button('Reset',()=>{const defaults=api.normalizeChain([{id:f.id,type:f.type,value:initial,enabled:f.enabled}])[0];if(f.type==='pan'&&f.cropId)defaults.cropId=f.cropId;if(f.type==='lut'&&f.lut){defaults.lut=f.lut;defaults.label=f.label;}save(chain().map(x=>x.id===f.id?defaults:x));render();}),button('Remove',()=>{save(chain().filter(x=>x.id!==f.id&&x.cropId!==f.id));selected='';render();}));editor.append(h);
+ const linkedCrop=f.type==='pan'&&f.cropId?chain().find(x=>x.id===f.cropId):null;
+ if(f.type==='crop'||linkedCrop)renderFraming(linkedCrop||f);
+ if(!['crop','pan','aspect'].includes(f.type))field(editor,({zoom:'Digital zoom',position:'Horizontal scale',transform:'Rotation'})[f.type]||name,min,max,step,f.value,(v,c)=>change(f.id,{value:v},c),unit);
  const slider=(k,label,lo,hi,def)=>field(editor,label,lo,hi,1,f[k]??def,(v,c)=>change(f.id,{[k]:v},c),'%');
+ const choices=(key,options)=>{const group=document.createElement('div');group.className='video-framing-options';group.setAttribute('role','group');group.setAttribute('aria-label',key==='mode'?'Framing mode':'Aspect ratio');for(const [value,label] of options){const b=button(label,()=>{change(f.id,{[key]:value});render();});b.setAttribute('aria-pressed',String(f[key]===value));group.append(b);}editor.append(group);};
+ const hint=message=>{const el=document.createElement('p');el.className='helper';el.textContent=message;editor.append(el);};
+ if(f.type==='crop'){choices('mode',[['fit','Fit frame'],['fill','Fill frame'],['mask','Mask edges'],['stretch','Stretch']]);hint('Fit keeps the entire selection visible; Fill may trim additional edges.');}
+ if(f.type==='pan'&&!linkedCrop||f.type==='zoom'||f.type==='position'){slider('x','Pan left / right',-100,100,0);slider('y','Tilt up / down',-100,100,0);editor.append(button('Center',()=>{change(f.id,{x:0,y:0});render();}));}
+ if(f.type==='position')slider('scaleY','Vertical scale',10,300,100);
+ if(f.type==='aspect'){choices('ratio',[['original','Original'],['16:9','16:9'],['4:3','4:3'],['1:1','1:1'],['9:16','9:16'],['21:9','21:9']]);choices('mode',[['fit','Fit'],['fill','Fill']]);}
+ if(f.type==='zoom')hint('Digital zoom samples a smaller region; pan and tilt select the center.');
  if(f.type==='whiteBalance')slider('tint','Green / magenta tint',-100,100,0);
  if(f.type==='curves'){slider('red','Red midpoint',0,100,50);slider('green','Green midpoint',0,100,50);slider('blue','Blue midpoint',0,100,50);}
  if(f.type==='chroma'){const label=document.createElement('label'),input=document.createElement('input');label.textContent='Key color ';input.type='color';input.value=f.color;input.oninput=()=>change(f.id,{color:input.value},false);input.onchange=()=>change(f.id,{color:input.value});label.append(input);editor.append(label);slider('softness','Edge softness',1,100,15);slider('spill','Spill suppression',0,100,50);}
@@ -56,6 +67,43 @@ function renderEditor(f){editor.hidden=!f;editor.replaceChildren();if(!f)return;
  if(f.type==='lut'){const input=document.createElement('input');input.type='file';input.accept='.cube';input.setAttribute('aria-label','Import .cube LUT');const info=document.createElement('p');info.className='helper';info.textContent=f.label||'Import a 3D .cube file (2–33 points per axis).';const target=channel;input.onchange=async()=>{try{const file=input.files[0];if(!file)return;if(file.size>8*1024*1024)throw Error('LUT file too large');const lut=api.parseCube(await file.text());if(channel!==target||!chain().some(x=>x.id===f.id))return;change(f.id,{lut,label:file.name});render();}catch(e){info.textContent=e.message;}};editor.append(input,info);}
  if(f.type==='delay'||f.type==='highlights'||f.type==='stabilize'){const info=document.createElement('p');info.className='helper';info.textContent={delay:'One active delay insert per camera; up to 1 second. Long delays may reduce buffered frame resolution.',highlights:'Compresses bright pixels; cannot restore clipped sensor detail.',stabilize:'Translation-only stabilization with a small crop.'}[f.type];editor.append(info);}
 }
-function attachPreview(){if(previewRaf||!channel)return;const tick=()=>{previewRaf=0;if(!channel)return;const source=cameraForLayer({deviceId:channel});preview.hidden=!source;if(source){const frame=processedCamera(source,channel),w=source.videoWidth||640,h=source.videoHeight||360;const width=Math.min(640,w),height=Math.round(h*width/w);if(preview.width!==width||preview.height!==height){preview.width=width;preview.height=height;}const ctx=preview.getContext('2d');ctx.clearRect(0,0,width,height);ctx.filter=frame===source?cameraEffectFilter(channel):'none';ctx.drawImage(frame,0,0,width,height);ctx.filter='none';}status.textContent=window.videoFrameEffects.error(channel)||(source?'Live camera preview':'Camera not connected');previewRaf=requestAnimationFrame(tick);};previewRaf=requestAnimationFrame(tick);}
+function renderFraming(crop){
+ const panel=document.createElement('section');panel.className='video-framing-panel';
+ const label=document.createElement('p');label.className='helper';label.textContent='Full camera · Drag inside the box to pan; drag edges or corners to crop. Changes affect this device in every scene.';
+ const stage=document.createElement('div');stage.className='video-framing-stage';
+ const raw=document.createElement('canvas');raw.width=640;raw.height=360;raw.setAttribute('aria-label','Full camera before crop');
+ const overlay=document.createElement('div');overlay.className='video-framing-box';overlay.tabIndex=0;overlay.setAttribute('role','group');overlay.setAttribute('aria-label','Crop selection; arrow keys pan');
+ stage.append(raw,overlay);panel.append(label,stage);editor.append(panel);
+ const controls=document.createElement('div');controls.className='video-framing-fields';panel.append(controls);
+ const get=()=>{const c=chain().find(x=>x.id===crop.id);return c?{c,p:chain().find(x=>x.cropId===c.id)}:null;};
+ function setBox(box,commit=false){
+  const pair=get();if(!pair)return;
+  const values=api.boxSettings(box),p=pair.p||{id:crypto.randomUUID(),type:'pan',cropId:crop.id,value:0,enabled:true};
+  const next=chain().map(x=>x.id===crop.id?{...x,width:values.width,height:values.height}:x.id===p.id?{...x,x:values.x,y:values.y,enabled:true}:x);
+  if(!pair.p)next.push({...p,x:values.x,y:values.y});save(next,commit);sync();
+ }
+ const sliders={};
+ for(const [key,name,min,max] of [['width','Crop width',5,100],['height','Crop height',5,100],['x','Pan',-100,100],['y','Tilt',-100,100]]){
+  const row=document.createElement('label');row.className='fx-field';const title=document.createElement('span');title.textContent=name;const input=document.createElement('input');input.type='range';input.min=min;input.max=max;input.step=1;input.setAttribute('aria-label',name);const output=document.createElement('output');row.append(title,input,output);controls.append(row);sliders[key]={input,output};
+  const update=commit=>{const pair=get();if(!pair)return;const c={...pair.c},p={...(pair.p||{enabled:true,x:0,y:0}),enabled:true};if(key==='width'||key==='height')c[key]=Number(input.value);else p[key]=Number(input.value);setBox(api.cropBox(c,p),commit);};
+  input.oninput=()=>update(false);input.onchange=()=>update(true);
+ }
+ function sync(){const pair=get();if(!pair)return;const box=api.cropBox(pair.c,pair.p);Object.assign(overlay.style,{left:box.x*100+'%',top:box.y*100+'%',width:box.w*100+'%',height:box.h*100+'%'});overlay.classList.toggle('bypassed',!pair.c.enabled);
+  for(const [k,{input,output}] of Object.entries(sliders)){const value=k==='width'||k==='height'?pair.c[k]:pair.p?.[k]||0;input.value=String(Math.round(value));output.textContent=Math.round(value)+'%';}
+ }
+ let gesture=null;
+ function start(e,handle){if(e.button!==0)return;e.preventDefault();e.stopPropagation();const pair=get(),r=stage.getBoundingClientRect();if(!pair||!r.width||!r.height)return;gesture={id:e.pointerId,handle,box:api.cropBox(pair.c,pair.p),x:e.clientX,y:e.clientY,w:r.width,h:r.height};stage.setPointerCapture(e.pointerId);}
+ overlay.onpointerdown=e=>start(e,'move');
+ for(const handle of ['nw','n','ne','e','se','s','sw','w']){const b=document.createElement('button');b.type='button';b.className='video-framing-handle';b.dataset.handle=handle;b.setAttribute('aria-label','Resize crop '+handle);b.onpointerdown=e=>start(e,handle);b.onkeydown=e=>keyboard(e,handle);overlay.append(b);}
+ function keyboard(e,handle){const delta={ArrowLeft:[-.01,0],ArrowRight:[.01,0],ArrowUp:[0,-.01],ArrowDown:[0,.01]}[e.key];if(!delta)return;e.preventDefault();e.stopPropagation();const pair=get();if(pair)setBox(api.resizeBox(api.cropBox(pair.c,pair.p),handle,delta[0]*(e.shiftKey?5:1),delta[1]*(e.shiftKey?5:1)),true);}
+ overlay.onkeydown=e=>keyboard(e,'move');
+ stage.onpointermove=e=>{if(!gesture||e.pointerId!==gesture.id)return;setBox(api.resizeBox(gesture.box,gesture.handle,(e.clientX-gesture.x)/gesture.w,(e.clientY-gesture.y)/gesture.h));};
+ const finish=e=>{if(!gesture||e.pointerId!==gesture.id)return;gesture=null;void saveDeviceSelections();};
+ stage.onpointerup=finish;stage.onpointercancel=finish;stage.onlostpointercapture=finish;
+ const reset=button('Reset framing',()=>setBox({x:0,y:0,w:1,h:1},true));panel.append(reset);
+ framingView={raw,stage,cropId:crop.id};sync();
+}
+function paintFraming(source){if(!framingView)return;const {raw,stage}=framingView,w=source.videoWidth||source.width,h=source.videoHeight||source.height;if(!w||!h)return;const width=Math.min(w,960),height=Math.max(1,Math.round(h*width/w));if(raw.width!==width||raw.height!==height){raw.width=width;raw.height=height;}stage.style.aspectRatio=width+'/'+height;raw.getContext('2d').drawImage(source,0,0,width,height);}
+function attachPreview(){if(previewRaf||!channel)return;const tick=()=>{previewRaf=0;if(!channel)return;const source=cameraForLayer({deviceId:channel});preview.hidden=!source;if(source){paintFraming(source);const frame=processedCamera(source,channel),w=source.videoWidth||640,h=source.videoHeight||360;const width=Math.min(640,w),height=Math.round(h*width/w);if(preview.width!==width||preview.height!==height){preview.width=width;preview.height=height;}const ctx=preview.getContext('2d');ctx.clearRect(0,0,width,height);ctx.filter=frame===source?cameraEffectFilter(channel):'none';ctx.drawImage(frame,0,0,width,height);ctx.filter='none';}status.textContent=window.videoFrameEffects.error(channel)||(source?'Live camera preview':'Camera not connected');previewRaf=requestAnimationFrame(tick);};previewRaf=requestAnimationFrame(tick);}
 window.videoEffectRackUi={refresh:attachPreview,selectChannel(id){menu.close(true);cancelDrag();channel=id;selected='';const token=++epoch;render();attachPreview();void openCameraInput(id).then(()=>{if(token===epoch)attachPreview();}).catch(e=>{if(token===epoch)status.textContent=e.message;});},close(){menu.close(true);cancelDrag();if(channel)void saveDeviceSelections();epoch++;channel='';selected='';cancelAnimationFrame(previewRaf);previewRaf=0;preview.hidden=true;render();}};
 })();
