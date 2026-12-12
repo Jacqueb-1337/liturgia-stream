@@ -1590,7 +1590,7 @@ async function loadStreamConfig() {
     selectedDevices = config.devices || selectedDevices;reconcileWirelessAudioSlots();renderMediaDeviceLists();renderMonitorOutputs();
     void window.wirelessCameras?.initialize();
     const output=config.output||{};setCanvasFormat(output);
-    scenes=Array.isArray(config.scenes)?config.scenes.map(s=>isBuiltinScene(s)&&!s.custom?defaultEditableScene(s.id):s):[];
+    scenes=Array.isArray(config.scenes)?config.scenes.map(s=>isBuiltinScene(s)&&!s.custom?defaultEditableScene(s.id):s):[];for(const s of scenes)for(const l of s.layers||[])l.videoEffects=window.streamVideoEffects.normalizeChain(l.videoEffects);
     document.getElementById("restream-auto-restore").checked=config.restreamAutoRestore===true;
     activeSceneId=config.activeSceneId||'camera-program';confirmedSceneId=activeSceneId;renderScenes();
     const preset = Object.entries(presetOutput).find(([, value]) =>

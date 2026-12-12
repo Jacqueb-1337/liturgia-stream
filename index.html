@@ -130,7 +130,7 @@
                 <label for="layer-text" id="layer-text-label" hidden>Text</label><textarea id="layer-text" rows="3" maxlength="2000" hidden></textarea>
                 <button class="button secondary" id="choose-layer-image" hidden><i class="fa-solid fa-image" aria-hidden="true"></i> Choose image…</button>
 
-                <div class="editor-fields transform-fields">
+                <details class="source-layout-details"><summary>Position, size and opacity</summary><div class="editor-fields transform-fields">
                   <label>X <input data-layer-field="x" type="number" step="1"></label>
                   <label>Y <input data-layer-field="y" type="number" step="1"></label>
                   <label>Width <input data-layer-field="width" type="number" min="20" step="1"></label>
@@ -138,7 +138,7 @@
                   <label>Opacity % <input data-layer-field="opacity" type="number" min="0" max="100" step="1"></label>
                   <label id="layer-font-size-label" hidden>Text size <input data-layer-field="fontSize" type="number" min="8" max="300"></label>
                   <label id="layer-color-label" hidden>Text color <input id="layer-color" type="color"></label>
-                </div>
+                </div></details>
 
                 <div class="layer-actions">
                   <button class="button secondary" id="layer-fit"><i class="fa-solid fa-expand" aria-hidden="true"></i> Fit canvas</button>

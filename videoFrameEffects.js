@@ -73,9 +73,9 @@ function process(id,source,chain,force=false){
  const w=source.videoWidth||source.naturalWidth||source.width,h=source.videoHeight||source.naturalHeight||source.height;if(!w||!h)return source;
  let s=states.get(id);if(!s){s={a:canvas(),b:canvas(),output:canvas(),effects:new Map()};states.set(id,s);}
  const now=performance.now(),signature=chain;
- if(s.source===source&&s.signature===signature&&s.time===source.currentTime&&now-s.last<40)return s.error?source:s.output;
+ if(s.source===source&&s.signature===signature&&s.time===(source.currentTime??source.streamFxVersion)&&now-s.last<40)return s.error?source:s.output;
  if(s.source!==source){if(s.source?.srcObject!==source.srcObject||!source.srcObject)s.effects.clear();s.source=source;}
- s.signature=signature;s.time=source.currentTime;s.last=now;
+ s.signature=signature;s.time=source.currentTime??source.streamFxVersion;s.last=now;
  const scale=Math.min(1,1920/w,1080/h),width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));resize(s.a,width,height);resize(s.b,width,height);resize(s.output,width,height);
  let input=source,dest=s.a;const active=new Set();let delayCount=0;
  try{
@@ -109,7 +109,7 @@ function process(id,source,chain,force=false){
  input=dest;dest=dest===s.a?s.b:s.a;
  }
  for(const k of s.effects.keys())if(!active.has(k))s.effects.delete(k);
- const out=s.output.getContext('2d');out.clearRect(0,0,width,height);out.drawImage(input,0,0,width,height);s.error='';return s.output;
+ const out=s.output.getContext('2d');out.clearRect(0,0,width,height);out.drawImage(input,0,0,width,height);s.output.streamFxVersion=(s.output.streamFxVersion||0)+1;s.error='';return s.output;
  }catch(error){if(s.error!==error.message){console.warn('Video FX bypassed:',id,error.message);const msg=document.getElementById('video-message');if(msg)msg.textContent='Advanced video effects bypassed: '+error.message;}s.error=error.message;s.effects.clear();return source;}
 }
 function prune(){const now=performance.now();for(const [id,s] of states)if(now-s.last>2000)states.delete(id);}

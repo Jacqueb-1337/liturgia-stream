@@ -2,7 +2,7 @@
 'use strict';
 const api=window.streamVideoEffects;
 function createRack(root,options){
-let channel='',selected='',drag=null,epoch=0,framingView=null;
+let channel='',selected='',drag=null,epoch=0,framingView=null,identity=null;
 const header=document.createElement('div');header.className='fx-rack-heading';
 const heading=document.createElement('div');heading.innerHTML=options.local?'<p class="eyebrow">THIS SOURCE ONLY</p><h2>Effects rack</h2>':'<p class="eyebrow">VIDEO SIGNAL CHAIN</p><h2>Effects rack</h2>';
 const status=document.createElement('small');status.setAttribute('role','status');header.append(heading,status);
@@ -97,7 +97,7 @@ function renderFraming(crop){
   const pair=get();if(!pair)return;
   const values=api.boxSettings(box),p=pair.p||{id:crypto.randomUUID(),type:'pan',cropId:crop.id,value:0,enabled:true};
   const next=chain().map(x=>x.id===crop.id?{...x,width:values.width,height:values.height}:x.id===p.id?{...x,x:values.x,y:values.y,enabled:true}:x);
-  if(!pair.p)next.push({...p,x:values.x,y:values.y});save(next,commit);sync();
+  if(!pair.p){if(next.length>=64){status.textContent='Maximum 64 inserts; remove an effect before adding pan.';return;}next.push({...p,x:values.x,y:values.y});}save(next,commit);sync();
  }
  const sliders={};
  for(const [key,name,min,max] of [['width','Crop width',5,100],['height','Crop height',5,100],['x','Pan',-100,100],['y','Tilt',-100,100]]){
@@ -120,16 +120,16 @@ function renderFraming(crop){
  const reset=button('Reset framing',()=>setBox({x:0,y:0,w:1,h:1},true));panel.append(reset);
  framingView={raw,stage,cropId:crop.id};sync();
 }
-function paintFraming(source){if(!framingView)return;const {raw,stage}=framingView,w=source.videoWidth||source.width,h=source.videoHeight||source.height;if(!w||!h)return;const width=Math.min(w,960),height=Math.max(1,Math.round(h*width/w));if(raw.width!==width||raw.height!==height){raw.width=width;raw.height=height;}stage.style.aspectRatio=width+'/'+height;raw.getContext('2d').drawImage(source,0,0,width,height);}
+function paintFraming(source){if(!framingView)return;const {raw,stage}=framingView,w=source.videoWidth||source.naturalWidth||source.width,h=source.videoHeight||source.naturalHeight||source.height;if(!w||!h)return;const width=Math.min(w,960),height=Math.max(1,Math.round(h*width/w));if(raw.width!==width||raw.height!==height){raw.width=width;raw.height=height;}stage.style.aspectRatio=width+'/'+height;raw.getContext('2d').drawImage(source,0,0,width,height);}
 function attachPreview(){if(previewRaf||!channel)return;const tick=()=>{previewRaf=0;if(!channel)return;if(!root.getClientRects().length){previewRaf=requestAnimationFrame(tick);return;}const source=options.input(channel);preview.hidden=!source;if(source){paintFraming(source);const frame=options.process(source,channel),w=source.videoWidth||source.naturalWidth||source.width||640,h=source.videoHeight||source.naturalHeight||source.height||360;const width=Math.min(640,w),height=Math.round(h*width/w);if(preview.width!==width||preview.height!==height){preview.width=width;preview.height=height;}const ctx=preview.getContext('2d');ctx.clearRect(0,0,width,height);ctx.filter=frame===source?api.filter(chain()):'none';ctx.drawImage(frame,0,0,width,height);ctx.filter='none';}status.textContent=window.videoFrameEffects.error(options.key(channel))||(source?'Live source preview':'Source not available');previewRaf=requestAnimationFrame(tick);};previewRaf=requestAnimationFrame(tick);}
-return {refresh:attachPreview,selectChannel(id){if(id===channel){attachPreview();return;}menu.close(true);cancelDrag();channel=id;selected='';const token=++epoch;render();attachPreview();if(id&&options.open)void options.open(id).then(()=>{if(token===epoch)attachPreview();}).catch(e=>{if(token===epoch)status.textContent=e.message;});},close(){menu.close(true);cancelDrag();epoch++;channel='';selected='';cancelAnimationFrame(previewRaf);previewRaf=0;preview.hidden=true;render();}};
+return {refresh:attachPreview,selectChannel(id){const next=options.identity?options.identity(id):id;if(id===channel&&identity===next){attachPreview();return;}menu.close(true);cancelDrag();channel=id;identity=next;selected='';const token=++epoch;render();attachPreview();if(id&&options.open)void options.open(id).then(()=>{if(token===epoch)attachPreview();}).catch(e=>{if(token===epoch)status.textContent=e.message;});},close(){menu.close(true);cancelDrag();epoch++;channel='';identity=null;selected='';cancelAnimationFrame(previewRaf);previewRaf=0;preview.hidden=true;render();}};
 }
 window.videoEffectRackUi=createRack(document.getElementById('video-effects-rack'),{
  chain:id=>api.forDevice(selectedDevices.videoEffects,id),save:(id,c,commit)=>{selectedDevices.videoEffects=api.withChain(selectedDevices.videoEffects,id,c);window.deviceCards?.updateCounts();if(commit)void saveDeviceSelections();},input:id=>cameraForLayer({deviceId:id}),process:(source,id)=>processedCamera(source,id),open:openCameraInput,key:id=>id,expand:()=>window.deviceCards?.expandEditor()
 });
 const findLayer=id=>currentScene()?.layers?.find(l=>l.id===id);
 window.sourceEffectRackUi=createRack(document.getElementById('source-effects-rack'),{
- local:true,chain:id=>findLayer(id)?.videoEffects||[],save:(id,c,commit)=>{const l=findLayer(id);if(!l)return;l.videoEffects=c;markSceneChanged();if(commit)persistScenes(true);},input:id=>{const l=findLayer(id);return l?sourceFxInput(l):null;},process:(source,id)=>{const l=findLayer(id);return l?window.videoFrameEffects.process(layerFxKey(l),source,l.videoEffects||[]):source;},key:id=>{const l=findLayer(id);return l?layerFxKey(l):id;},open:async id=>{const l=findLayer(id);if(l?.type==='camera')await openCameraInput(l.deviceId||selectedDevices.cameraId||cameraIds()[0]);}
+ local:true,identity:findLayer,chain:id=>findLayer(id)?.videoEffects||[],save:(id,c,commit)=>{const l=findLayer(id);if(!l)return;l.videoEffects=c;markSceneChanged();if(commit)persistScenes(true);},input:id=>{const l=findLayer(id);return l?sourceFxInput(l):null;},process:(source,id)=>{const l=findLayer(id);return l?window.videoFrameEffects.process(layerFxKey(l),source,l.videoEffects||[]):source;},key:id=>{const l=findLayer(id);return l?layerFxKey(l):id;},open:async id=>{const l=findLayer(id);if(l?.type==='camera')await openCameraInput(l.deviceId||selectedDevices.cameraId||cameraIds()[0]);}
 });
 if(selectedLayer())window.sourceEffectRackUi.selectChannel(selectedLayer().id);
 })();
