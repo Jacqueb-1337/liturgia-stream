@@ -439,7 +439,6 @@ app.whenReady().then(() => {
     const mime = /\.png$/i.test(imagePath) ? 'image/png' : /\.webp$/i.test(imagePath) ? 'image/webp' : /\.gif$/i.test(imagePath) ? 'image/gif' : 'image/jpeg';
     return `data:${mime};base64,${(await fs.promises.readFile(imagePath)).toString('base64')}`;
   });
-  session.defaultSession.setPermissionCheckHandler((contents,permission,origin,details)=>permission==='media'&&contents===mainWindow?.webContents&&details?.isMainFrame!==false&&String(contents.getURL()).startsWith('file:')&&(origin==='file://' || origin==='file:' || origin==='null'));
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
     callback(permission === 'media');
   });
