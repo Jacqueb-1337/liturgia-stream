@@ -45,7 +45,7 @@ function field(container,label,min,max,step,val,fn,unit=''){const row=document.c
 function renderEditor(f){editor.hidden=!f;editor.replaceChildren();if(!f)return;
  const [name,,min,max,step,initial,unit]=api.types[f.type];const h=document.createElement('div');h.className='fx-editor-heading';const title=document.createElement('strong');title.textContent=name;
  const toggle=button(f.enabled?'Bypass':'Enable',()=>{change(f.id,{enabled:!f.enabled});render();});toggle.setAttribute('aria-pressed',String(!f.enabled));
- h.append(title,toggle,button('Reset',()=>{const defaults=api.normalizeChain([{id:f.id,type:f.type,value:initial,enabled:f.enabled}])[0];save(chain().map(x=>x.id===f.id?defaults:x));render();}),button('Remove',()=>{save(chain().filter(x=>x.id!==f.id));selected='';render();}));editor.append(h);
+ h.append(title,toggle,button('Reset',()=>{const defaults=api.normalizeChain([{id:f.id,type:f.type,value:initial,enabled:f.enabled}])[0];if(f.type==='lut'&&f.lut){defaults.lut=f.lut;defaults.label=f.label;}save(chain().map(x=>x.id===f.id?defaults:x));render();}),button('Remove',()=>{save(chain().filter(x=>x.id!==f.id));selected='';render();}));editor.append(h);
  field(editor,name,min,max,step,f.value,(v,c)=>change(f.id,{value:v},c),unit);
  const slider=(k,label,lo,hi,def)=>field(editor,label,lo,hi,1,f[k]??def,(v,c)=>change(f.id,{[k]:v},c),'%');
  if(f.type==='whiteBalance')slider('tint','Green / magenta tint',-100,100,0);

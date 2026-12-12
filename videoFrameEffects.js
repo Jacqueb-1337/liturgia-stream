@@ -35,7 +35,7 @@ function init(){
  if(!gl||gl.isContextLost())throw Error('WebGL2 unavailable for advanced video effects');
  if(shader)return;
  const compile=(type,code)=>{const s=gl.createShader(type);gl.shaderSource(s,code);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;};
- const v=compile(gl.VERTEX_SHADER,vertex),f=compile(gl.FRAGMENT_SHADER,fragment);shader=gl.createProgram();gl.attachShader(shader,v);gl.attachShader(shader,f);gl.linkProgram(shader);gl.deleteShader(v);gl.deleteShader(f);if(!gl.getProgramParameter(shader,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(shader));
+ const v=compile(gl.VERTEX_SHADER,vertex),f=compile(gl.FRAGMENT_SHADER,fragment);shader=gl.createProgram();gl.attachShader(shader,v);gl.attachShader(shader,f);gl.linkProgram(shader);gl.deleteShader(v);gl.deleteShader(f);if(!gl.getProgramParameter(shader,gl.LINK_STATUS)){const log=gl.getProgramInfoLog(shader);gl.deleteProgram(shader);shader=null;throw Error(log);}
  gl.useProgram(shader);const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);const loc=gl.getAttribLocation(shader,'pos');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
  for(const k of ['src','lut','mode','px','p','keyColor','domainMin','domainMax'])uniforms[k]=gl.getUniformLocation(shader,k);
  tex=gl.createTexture();lutTex=gl.createTexture();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_3D,lutTex);gl.texStorage3D(gl.TEXTURE_3D,1,gl.RGB8,2,2,2);gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_WRAP_R,gl.CLAMP_TO_EDGE);
@@ -72,7 +72,7 @@ function process(id,source,chain){
  let s=states.get(id);if(!s){s={a:canvas(),b:canvas(),output:canvas(),effects:new Map()};states.set(id,s);}
  const now=performance.now(),signature=chain;
  if(s.source===source&&s.signature===signature&&s.time===source.currentTime&&now-s.last<40)return s.error?source:s.output;
- if(s.source!==source){s.effects.clear();s.source=source;}
+ if(s.source!==source){if(s.source?.srcObject!==source.srcObject||!source.srcObject)s.effects.clear();s.source=source;}
  s.signature=signature;s.time=source.currentTime;s.last=now;
  const scale=Math.min(1,1920/w,1080/h),width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));resize(s.a,width,height);resize(s.b,width,height);resize(s.output,width,height);
  let input=source,dest=s.a;const active=new Set();let delayCount=0;

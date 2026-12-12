@@ -316,9 +316,10 @@ function paintSceneContent(ctx, scene,W,H) {
     return;
   }
   const programActive = scene.programVisible && programFrame;
-  const cameraActive = scene.cameraVisible && cameraStream && sceneCameraPreview.readyState >= 2;
+  const legacyCamera=cameraForLayer({deviceId:selectedDevices.cameraId});
+  const cameraActive = scene.cameraVisible && legacyCamera;
   if (programActive) drawContain(ctx, programFrame, 0, 0, W, H);
-  else if (cameraActive) drawCameraCover(ctx, sceneCameraPreview, selectedDevices.cameraId, 0, 0, W, H);
+  else if (cameraActive) drawCameraCover(ctx, legacyCamera, selectedDevices.cameraId, 0, 0, W, H);
   if (programActive && cameraActive) {
     const width = Math.round(W * .32);
     const height = Math.round(width * 9 / 16);
@@ -330,7 +331,7 @@ function paintSceneContent(ctx, scene,W,H) {
     ctx.fillStyle = '#fff';
     ctx.fillRect(x - 4, y - 4, width + 8, height + 8);
     ctx.restore();
-    drawCameraCover(ctx, sceneCameraPreview, selectedDevices.cameraId, x, y, width, height);
+    drawCameraCover(ctx, legacyCamera, selectedDevices.cameraId, x, y, width, height);
   }
 }
 
