@@ -251,9 +251,23 @@ function drawCover(ctx, source, x, y, width, height) {
 function cameraEffectFilter(id){
  return window.streamVideoEffects.filter(window.streamVideoEffects.forDevice(selectedDevices.videoEffects,id));
 }
-function processedCamera(source,id){const chain=window.streamVideoEffects.forDevice(selectedDevices.videoEffects,id);return window.videoFrameEffects.process(id,source,chain);}
+function processedCamera(source,id,force=false){const chain=window.streamVideoEffects.forDevice(selectedDevices.videoEffects,id);return window.videoFrameEffects.process(id,source,chain,force);}
 function drawCameraCover(ctx,source,id,x,y,w,h){
  ctx.save();try{const frame=processedCamera(source,id);ctx.filter=frame===source?cameraEffectFilter(id):'none';drawCover(ctx,frame,x,y,w,h);}finally{ctx.restore();}
+}
+const layerFxKeys=new WeakMap(),textFxCanvases=new WeakMap();let nextLayerFxKey=0;
+function layerFxKey(layer){if(!layerFxKeys.has(layer))layerFxKeys.set(layer,'layer-fx:'+ ++nextLayerFxKey);return layerFxKeys.get(layer);}
+function sourceFxInput(layer){
+ if(layer.type==='text'){
+  let c=textFxCanvases.get(layer);if(!c){c=document.createElement('canvas');textFxCanvases.set(layer,c);}
+  const w=Math.max(1,Math.min(1920,Math.round(layer.width))),h=Math.max(1,Math.min(1080,Math.round(layer.height)));if(c.width!==w||c.height!==h){c.width=w;c.height=h;}
+  const ctx=c.getContext('2d');ctx.clearRect(0,0,w,h);ctx.save();ctx.scale(w/layer.width,h/layer.height);ctx.fillStyle=layer.color;ctx.font='600 '+layer.fontSize+'px "Segoe UI", sans-serif';ctx.textBaseline='top';layer.text.split('\n').forEach((line,i)=>ctx.fillText(line,12-layer.panX*5,12-layer.panY*5+i*layer.fontSize*1.2));ctx.restore();return c;
+ }
+ const incoming=(layer.type==='program'||layer.type==='widgets')&&programSocket?.readyState===WebSocket.OPEN?programReceivers.get(layer.id)?.frame:null;
+ if(layer.type==='program'&&incoming)rememberProgramFrame(layer,incoming);
+ if(layer.type==='camera'){const id=layer.deviceId||selectedDevices.cameraId||cameraIds()[0],source=cameraForLayer(layer);return source?processedCamera(source,id,true):null;}
+ const source=incoming||(layer.type==='program'&&layer.offlineMode==='preserve'?offlineProgramImages.get(layer.id):null)||(layer.type==='image'?imageCache.get(layer.imagePath):null);
+ return source&&(layer.type!=='image'||source.complete)?source:null;
 }
 function drawCustomLayer(ctx, layer) {
   if (!layer.visible) return;
@@ -263,6 +277,17 @@ function drawCustomLayer(ctx, layer) {
   ctx.beginPath();
   ctx.rect(layer.x, layer.y, layer.width, layer.height);
   ctx.clip();
+  const chain=layer.videoEffects||[],hasFx=chain.some(window.streamVideoEffects.active);
+  if(hasFx){
+   const input=sourceFxInput(layer);
+   if(input){const frame=window.videoFrameEffects.process(layerFxKey(layer),input,chain,true);
+    if(frame===input)ctx.filter=window.streamVideoEffects.combine(window.streamVideoEffects.filter(chain),ctx.filter);
+    if(layer.type==='text'){ctx.drawImage(frame,layer.x,layer.y,layer.width,layer.height);ctx.restore();return;}
+    const sw=frame.videoWidth||frame.naturalWidth||frame.width,sh=frame.videoHeight||frame.naturalHeight||frame.height;
+    const left=Math.min(layer.cropLeft,.99-layer.cropRight),top=Math.min(layer.cropTop,.99-layer.cropBottom),rw=Math.max(1,sw*(1-left-layer.cropRight)),rh=Math.max(1,sh*(1-top-layer.cropBottom)),cw=rw/layer.zoom,ch=rh/layer.zoom,sx=sw*left+(rw-cw)*(.5+layer.panX/200),sy=sh*top+(rh-ch)*(.5+layer.panY/200);
+    const k=Math.min(layer.width/cw,layer.height/ch),dw=cw*k,dh=ch*k;ctx.drawImage(frame,sx,sy,cw,ch,layer.x+(layer.width-dw)/2,layer.y+(layer.height-dh)/2,dw,dh);ctx.restore();return;
+   }
+  }
   if (layer.type === 'text') {
     ctx.fillStyle = layer.color;
     ctx.font = `600 ${layer.fontSize}px "Segoe UI", sans-serif`;
@@ -446,7 +471,7 @@ async function selectScene(sceneId,event) {
 function newLayer(type) {
   const base = { id: crypto.randomUUID(), type, name: { program: 'Liturgia Program', widgets: 'Worship Widgets', camera: 'Camera', image: 'Image', text: 'Text' }[type],
     x: 0, y: 0, width: logicalSize().width, height: logicalSize().height, cropLeft: 0, cropTop: 0, cropRight: 0, cropBottom: 0,
-    panX: 0, panY: 0, zoom: 1, opacity: 1, brightness: 100, contrast: 100, saturation: 100, hue: 0, visible: true, locked: false,
+    panX: 0, panY: 0, zoom: 1, opacity: 1, brightness: 100, contrast: 100, saturation: 100, hue: 0, videoEffects: [], visible: true, locked: false,
     text: type === 'text' ? 'Your text' : '', fontSize: 72, color: '#ffffff', imagePath: '', transparent: false, sourceStyles: {} };
   if (type === 'widgets') Object.assign(base, { x: 0, y: 0, width: logicalSize().width, height: logicalSize().height, transparent: true });
   if (type === 'program') Object.assign(base, { offlineMode: 'none', offlineText: '' });
@@ -782,7 +807,7 @@ programProfilePollingTimer=window.setInterval(()=>{void refreshProgramDisplayPro
 function renderCustomEditor() {
   const scene = currentScene();
   customEditor.hidden = !scene?.custom; document.getElementById("reset-builtin-scene").hidden=!isBuiltinScene(scene); document.getElementById("remove-custom-scene").hidden=isBuiltinScene(scene);
-  if (!scene?.custom) return;
+  if (!scene?.custom) {window.sourceEffectRackUi?.close();return;}
   document.getElementById('custom-scene-name').value = scene.name;
   if (!scene.layers.some((layer) => layer.id === selectedLayerId)) selectedLayerId = scene.layers.at(-1)?.id || '';
   layerList.replaceChildren();
@@ -864,9 +889,9 @@ function renderCustomEditor() {
     for (const id of ['layer-text', 'layer-text-label', 'layer-font-size-label', 'layer-color-label']) document.getElementById(id).hidden = layer.type !== 'text';
     document.getElementById('layer-color').value = layer.color;
     document.getElementById('choose-layer-image').hidden = layer.type !== 'image';
-    for (const id of ['layer-appearance-heading', 'layer-appearance-note', 'layer-appearance-fields']) {
-      document.getElementById(id).hidden = layer.type === 'text';
-    }
+    window.sourceEffectRackUi?.selectChannel(layer.id);
+    const legacy=document.getElementById('layer-legacy-adjustments');legacy.hidden=!hasLegacySourceAdjustments(layer);
+    legacy.onclick=()=>{if(selectedLayer()!==layer)return;Object.assign(layer,{cropLeft:0,cropRight:0,cropTop:0,cropBottom:0,panX:0,panY:0,zoom:1,brightness:100,contrast:100,saturation:100,hue:0});if(layer.type==='program')syncProgramLayerLayout(layer);renderCustomEditor();persistScenes();};
     document.getElementById('layer-transparent-label').hidden = layer.type !== 'program';
     document.getElementById('layer-transparent').checked = layer.transparent === true;
     for (const input of layerProperties.querySelectorAll('[data-layer-field]')) {
@@ -876,8 +901,10 @@ function renderCustomEditor() {
       input.value = ['cropLeft', 'cropTop', 'cropRight', 'cropBottom', 'opacity'].includes(key) ? Math.round(value * 100) : value;
     }
   }
+  if(!layer)window.sourceEffectRackUi?.close();
   updateSelectionOutline();
 }
+function hasLegacySourceAdjustments(l){return !!(l.cropLeft||l.cropRight||l.cropTop||l.cropBottom||l.panX||l.panY||(l.zoom??1)!==1||(l.brightness??100)!==100||(l.contrast??100)!==100||(l.saturation??100)!==100||(l.hue??0)!==0);}
 
 document.getElementById('create-custom-scene').addEventListener('click', () => {
   if (scenes.length >= 20) { sceneMessage.textContent = 'Maximum of 20 scenes reached.'; return; }

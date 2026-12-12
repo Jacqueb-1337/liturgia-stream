@@ -50,3 +50,9 @@ describe('camera framing',()=>{
   expect(fx.cropBox({width:50,height:50},{enabled:false,x:100,y:100})).toEqual({x:.25,y:.25,w:.5,h:.5});
  });
 });
+
+describe('3D perspective',()=>{
+ test('neutral perspective is identity',()=>{const f=fx.normalizeChain([{id:'p',type:'perspective'}])[0];expect(fx.active(f)).toBe(false);expect(fx.projectPoint(fx.perspectiveMatrix(f,16/9),.4,-.3)).toEqual([.4,-.3]);});
+ test('projection and inverse recover original coordinates',()=>{const f=fx.normalizeChain([{id:'p',type:'perspective',rx:25,ry:-45,rz:15,scale:80,x:10,y:-5,value:80}])[0],m=fx.perspectiveMatrix(f,16/9),q=fx.projectPoint(m,.32,-.28),p=fx.projectPoint(fx.invertMatrix(m),...q);expect(Math.round(p[0]*1000)).toBe(320);expect(Math.round(p[1]*1000)).toBe(-280);});
+ test('swivel creates asymmetric perspective and clamps values',()=>{const f=fx.normalizeChain([{id:'p',type:'perspective',ry:900,scale:900}])[0];expect(f.ry).toBe(80);expect(f.scale).toBe(150);const m=fx.perspectiveMatrix(f,16/9);expect(Math.abs(fx.projectPoint(m,.5,.5)[1])>Math.abs(fx.projectPoint(m,-.5,.5)[1])).toBe(true);});
+});

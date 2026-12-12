@@ -308,6 +308,7 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
               contrast: bounded(layer.contrast, 100, 0, 200),
               saturation: bounded(layer.saturation, 100, 0, 200),
               hue: bounded(layer.hue, 0, -180, 180),
+              videoEffects: videoEffects.normalizeChain(layer.videoEffects),
               visible: layer.visible !== false,
               locked: layer.locked === true,
               text: String(layer.text || '').slice(0, 2000),

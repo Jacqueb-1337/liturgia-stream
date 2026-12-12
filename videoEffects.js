@@ -18,6 +18,7 @@ const types=Object.freeze({
  lut:['LUT / color grade','palette',0,100,1,100,'%'],
  lens:['Lens correction','bullseye',-100,100,1,0,'%'],
  transform:['Flip and rotation','rotate',-180,180,1,0,'°'],
+ perspective:['3D perspective','cube',0,100,1,45,'%'],
  crop:['Crop / framing','crop',0,100,1,100,'%'],
  pan:['Pan / tilt','arrows-up-down-left-right',0,100,1,0,'%'],
  zoom:['Digital zoom','magnifying-glass-plus',100,500,1,100,'%'],
@@ -40,6 +41,7 @@ function normalizeChain(raw){
   if(f.type==='curves')for(const k of ['red','green','blue'])item[k]=bounded(f[k],0,100,50);
   if(f.type==='chroma'){item.color=typeof f.color==='string'&&/^#[0-9a-f]{6}$/i.test(f.color)?f.color:'#00ff00';item.softness=bounded(f.softness,1,100,15);item.spill=bounded(f.spill,0,100,50);}
   if(f.type==='transform'){item.flipX=f.flipX===true;item.flipY=f.flipY===true;}
+  if(f.type==='perspective'){item.rx=bounded(f.rx,-80,80,0);item.ry=bounded(f.ry,-80,80,0);item.rz=bounded(f.rz,-180,180,0);item.scale=bounded(f.scale,25,150,100);item.x=bounded(f.x,-100,100,0);item.y=bounded(f.y,-100,100,0);}
   if(f.type==='crop'){
    item.width=bounded(f.width,5,100,100);item.height=bounded(f.height,5,100,100);
    item.mode=['fit','fill','mask','stretch'].includes(f.mode)?f.mode:'fit';
@@ -94,11 +96,23 @@ function active(f){
  case 'position':return f.value!==100||f.scaleY!==100||!!(f.x||f.y);
  case 'aspect':return f.ratio!=='original';
  case 'transform':return !!(f.value||f.flipX||f.flipY);
+ case 'perspective':return !!(f.rx||f.ry||f.rz||f.x||f.y||f.scale!==100);
  case 'lut':return !!f.lut&&f.value!==0;
  default:return true;
  }
 }
 function advanced(chain){return (chain||[]).some(f=>active(f)&&!types[f.type][7]);}
+// Project a plane with Rz * Ry * Rx into normalized output coordinates.
+function perspectiveMatrix(f,aspect=1){
+ aspect=Math.max(.01,aspect);const rad=Math.PI/180;
+ const rx=(f.rx||0)*rad,ry=(f.ry||0)*rad,rz=(f.rz||0)*rad;
+ const cx=Math.cos(rx),sx=Math.sin(rx),cy=Math.cos(ry),sy=Math.sin(ry),cz=Math.cos(rz),sz=Math.sin(rz);
+ const r00=cz*cy,r01=cz*sy*sx-sz*cx,r10=sz*cy,r11=sz*sy*sx+cz*cx,r20=-sy,r21=cy*sx;
+ const depth=Math.max(1,aspect)*(.8+(100-(f.value??45))/35),g=r20*aspect/depth,h=r21/depth,s=(f.scale??100)/100,x=(f.x||0)/100,y=(f.y||0)/100;
+ return [s*r00+x*g,s*r01/aspect+x*h,x,s*r10*aspect+y*g,s*r11+y*h,y,g,h,1];
+}
+function invertMatrix(m){const [a,b,c,d,e,f,g,h,i]=m,A=e*i-f*h,B=c*h-b*i,C=b*f-c*e,D=f*g-d*i,E=a*i-c*g,F=c*d-a*f,G=d*h-e*g,H=b*g-a*h,I=a*e-b*d,det=a*A+b*D+c*G;if(Math.abs(det)<1e-9)throw Error('Perspective plane is edge-on');return [A,B,C,D,E,F,G,H,I].map(x=>x/det);}
+function projectPoint(m,x,y){const z=m[6]*x+m[7]*y+m[8];return [(m[0]*x+m[1]*y+m[2])/z,(m[3]*x+m[4]*y+m[5])/z];}
 function cropBox(crop,pan){
  const w=clamp(crop.width/100,.05,1),h=clamp(crop.height/100,.05,1),x=pan?.enabled?pan.x/100:0,y=pan?.enabled?pan.y/100:0;
  return {x:(1-w)*(1+x)/2,y:(1-h)*(1+y)/2,w,h};
@@ -143,5 +157,5 @@ function framing(f,sw,sh,w,h,pan){
  }
  return mapRect(sw,sh,0,0,w,h,'stretch');
 }
-return {types,normalizeChain,normalizeDevices,forDevice,withChain,remap,filter,combine,advanced,active,cropBox,boxSettings,resizeBox,framing,parseCube,validLut};
+return {types,normalizeChain,normalizeDevices,forDevice,withChain,remap,filter,combine,advanced,active,perspectiveMatrix,invertMatrix,projectPoint,cropBox,boxSettings,resizeBox,framing,parseCube,validLut};
 });
