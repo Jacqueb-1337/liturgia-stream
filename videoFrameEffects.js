@@ -68,18 +68,18 @@ function delay(input,dest,state,ms,now){
  const frames=state.frames||(state.frames=[]);if(!frames.length||now-frames[frames.length-1].t>=40){const f=frames.length>=count?frames.shift():{c:canvas()};resize(f.c,bw,bh);const x=f.c.getContext('2d');x.clearRect(0,0,bw,bh);x.drawImage(input,0,0,bw,bh);f.t=now;frames.push(f);}
  const frame=frames.findLast(f=>f.t<=now-ms)||frames[0];c.drawImage(frame.c,0,0,w,h);
 }
-function process(id,source,chain,force=false){
+function process(id,source,chain,force=false,target=null){
  if(!source||!(api.advanced(chain)||(force&&api.filter(chain)!=='none')))return source;
  const w=source.videoWidth||source.naturalWidth||source.width,h=source.videoHeight||source.naturalHeight||source.height;if(!w||!h)return source;
  let s=states.get(id);if(!s){s={a:canvas(),b:canvas(),output:canvas(),effects:new Map()};states.set(id,s);}
- const now=performance.now(),signature=chain;
- if(s.source===source&&s.signature===signature&&s.time===(source.currentTime??source.streamFxVersion)&&now-s.last<40)return s.error?source:s.output;
+ const now=performance.now(),signature=chain;const targetRatio=target?.width>0&&target?.height>0?target.width/target.height:0;
+ if(s.source===source&&s.signature===signature&&s.targetRatio===targetRatio&&s.time===(source.currentTime??source.streamFxVersion)&&now-s.last<40)return s.error?source:s.output;
  if(s.source!==source){if(s.source?.srcObject!==source.srcObject||!source.srcObject)s.effects.clear();s.source=source;}
- s.signature=signature;s.time=source.currentTime??source.streamFxVersion;s.last=now;
- const scale=Math.min(1,1920/w,1080/h),width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));resize(s.a,width,height);resize(s.b,width,height);resize(s.output,width,height);
+ s.signature=signature;s.targetRatio=targetRatio;s.time=source.currentTime??source.streamFxVersion;s.last=now;
+ const scale=Math.min(1,1920/w,1080/h);let width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));
  let input=source,dest=s.a;const active=new Set();let delayCount=0;
  try{
- for(const f of chain){if(!api.active(f))continue;const n=f.value/100,c=dest.getContext('2d');c.clearRect(0,0,width,height);
+ for(const f of chain){if(!api.active(f))continue;if(f.type==='crop'&&f.mode!=='mask'&&targetRatio>0){width=Math.max(1,Math.round(Math.min(1920,1080*targetRatio,Math.max(w,h*targetRatio))));height=Math.max(1,Math.round(width/targetRatio));}resize(dest,width,height);const n=f.value/100,c=dest.getContext('2d');c.clearRect(0,0,width,height);
  let e=s.effects.get(f.id);if(!e){e={};s.effects.set(f.id,e);}active.add(f.id);
  const basic=api.types[f.type][7];if(basic){c.filter=api.filter([f]);c.drawImage(input,0,0,width,height);c.filter='none';}
  else switch(f.type){
@@ -109,7 +109,7 @@ function process(id,source,chain,force=false){
  input=dest;dest=dest===s.a?s.b:s.a;
  }
  for(const k of s.effects.keys())if(!active.has(k))s.effects.delete(k);
- const out=s.output.getContext('2d');out.clearRect(0,0,width,height);out.drawImage(input,0,0,width,height);s.output.streamFxVersion=(s.output.streamFxVersion||0)+1;s.error='';return s.output;
+ resize(s.output,width,height);const out=s.output.getContext('2d');out.clearRect(0,0,width,height);out.drawImage(input,0,0,width,height);s.output.streamFxVersion=(s.output.streamFxVersion||0)+1;s.error='';return s.output;
  }catch(error){if(s.error!==error.message){console.warn('Video FX bypassed:',id,error.message);const msg=document.getElementById('video-message');if(msg)msg.textContent='Advanced video effects bypassed: '+error.message;}s.error=error.message;s.effects.clear();return source;}
 }
 function prune(){const now=performance.now();for(const [id,s] of states)if(now-s.last>2000)states.delete(id);}

@@ -261,9 +261,9 @@ function drawCover(ctx, source, x, y, width, height) {
 function cameraEffectFilter(id){
  return window.streamVideoEffects.filter(window.streamVideoEffects.forDevice(selectedDevices.videoEffects,id));
 }
-function processedCamera(source,id,force=false){const chain=window.streamVideoEffects.forDevice(selectedDevices.videoEffects,id);return window.videoFrameEffects.process(id,source,chain,force);}
+function processedCamera(source,id,force=false,target=logicalSize()){const chain=window.streamVideoEffects.forDevice(selectedDevices.videoEffects,id);const key=id+':'+(target.width/target.height).toFixed(5);return window.videoFrameEffects.process(key,source,chain,force,target);}
 function drawCameraCover(ctx,source,id,x,y,w,h){
- ctx.save();try{const frame=processedCamera(source,id);ctx.filter=frame===source?cameraEffectFilter(id):'none';drawCover(ctx,frame,x,y,w,h);}finally{ctx.restore();}
+ ctx.save();try{const frame=processedCamera(source,id,false,{width:w,height:h});ctx.filter=frame===source?cameraEffectFilter(id):'none';drawCover(ctx,frame,x,y,w,h);}finally{ctx.restore();}
 }
 const layerFxKeys=new WeakMap(),textFxCanvases=new WeakMap();let nextLayerFxKey=0;
 function layerFxKey(layer){if(!layerFxKeys.has(layer))layerFxKeys.set(layer,'layer-fx:'+ ++nextLayerFxKey);return layerFxKeys.get(layer);}
@@ -275,7 +275,7 @@ function sourceFxInput(layer){
  }
  const incoming=layer.type==='widgets'?(layer.widget?.mode==='independent'||programSocket?.readyState===WebSocket.OPEN?widgetFrames.get(layer.id):null):layer.type==='program'&&programSocket?.readyState===WebSocket.OPEN?programReceivers.get(layer.id)?.frame:null;
  if(layer.type==='program'&&incoming)rememberProgramFrame(layer,incoming);
- if(layer.type==='camera'){const id=layer.deviceId||selectedDevices.cameraId||cameraIds()[0],source=cameraForLayer(layer);return source?processedCamera(source,id,true):null;}
+ if(layer.type==='camera'){const id=layer.deviceId||selectedDevices.cameraId||cameraIds()[0],source=cameraForLayer(layer);return source?processedCamera(source,id,true,layer):null;}
  const source=incoming||(layer.type==='program'&&layer.offlineMode==='preserve'?offlineProgramImages.get(layer.id):null)||(layer.type==='image'?imageCache.get(layer.imagePath):null);
  return source&&(layer.type!=='image'||source.complete)?source:null;
 }
@@ -304,7 +304,7 @@ function drawCustomLayer(ctx, layer) {
   const chain=layer.videoEffects||[],hasFx=chain.some(window.streamVideoEffects.active);
   if(hasFx){
    const input=sourceFxInput(layer);
-   if(input){const frame=window.videoFrameEffects.process(layerFxKey(layer),input,chain,true);
+   if(input){const frame=window.videoFrameEffects.process(layerFxKey(layer),input,chain,true,layer);
     if(frame===input)ctx.filter=window.streamVideoEffects.combine(window.streamVideoEffects.filter(chain),ctx.filter);
     if(layer.type==='text'){ctx.drawImage(frame,layer.x,layer.y,layer.width,layer.height);ctx.restore();return;}
     const sw=frame.videoWidth||frame.naturalWidth||frame.width,sh=frame.videoHeight||frame.naturalHeight||frame.height;
@@ -324,7 +324,7 @@ function drawCustomLayer(ctx, layer) {
     if (layer.type === 'program' && incoming) rememberProgramFrame(layer,incoming);
     let source = incoming || (layer.type==='program' && layer.offlineMode==='preserve' ? offlineProgramImages.get(layer.id) : null) || (layer.type === 'camera' ?
       cameraForLayer(layer) : layer.type==='image'?imageCache.get(layer.imagePath):null);
-    if(source&&layer.type==='camera'){const id=layer.deviceId||selectedDevices.cameraId||cameraIds()[0],frame=processedCamera(source,id);if(frame===source)ctx.filter=window.streamVideoEffects.combine(cameraEffectFilter(id),ctx.filter);source=frame;}
+    if(source&&layer.type==='camera'){const id=layer.deviceId||selectedDevices.cameraId||cameraIds()[0],frame=processedCamera(source,id,false,layer);if(frame===source)ctx.filter=window.streamVideoEffects.combine(cameraEffectFilter(id),ctx.filter);source=frame;}
     if (!source && layer.type==='camera' && window.wirelessCameras?.is(layer.deviceId||selectedDevices.cameraId||cameraIds()[0])) {ctx.fillStyle='#000';ctx.fillRect(layer.x,layer.y,layer.width,layer.height);}
     if (!source && layer.type==='program' && layer.offlineMode==='placeholder' && layer.offlineText) {
       ctx.fillStyle='#ffffff';ctx.font='600 52px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
@@ -1422,6 +1422,14 @@ document.getElementById('refresh-worship').addEventListener('click', async () =>
 window.liturgiaStream.getWorshipInstances().then(renderInstances);
 
 let cameraStream = null;
+let lastVideoTopology='',videoRecoveryTimer=null,videoRecoveryRunning=false;
+function scheduleVideoRecovery(delay=350){clearTimeout(videoRecoveryTimer);videoRecoveryTimer=setTimeout(()=>{void refreshVideoDevices().catch(e=>console.warn('Camera refresh failed',e));},delay);}
+async function recoverVideoDevices(){
+ if(videoRecoveryRunning||videoRefreshPending)return;videoRecoveryRunning=true;
+ try{const devices=await navigator.mediaDevices.enumerateDevices(),signature=window.cameraLifecycle.topology(devices),ids=new Set(devices.filter(d=>d.kind==='videoinput').map(d=>d.deviceId));
+ if(signature!==lastVideoTopology||cameraIds().some(id=>ids.has(id)&&(!cameraCaptures?.has(id)||!window.cameraLifecycle.captureHealthy(cameraCaptures.get(id),performance.now(),!document.hidden))))await refreshVideoDevices();
+ }catch(e){console.warn('Camera recovery check failed',e);}finally{videoRecoveryRunning=false;}
+}
 var videoRefreshPending;
 async function refreshVideoDevices(){
  if(videoRefreshPending)return videoRefreshPending;
@@ -1430,6 +1438,7 @@ async function refreshVideoDevices(){
 }
 async function refreshVideoDevicesInner() {
   const devices = await navigator.mediaDevices.enumerateDevices();
+  lastVideoTopology=window.cameraLifecycle.topology(devices);
   const cameras = devices.filter(d=>d.kind==='videoinput'&&d.deviceId);
   const before=JSON.stringify([selectedDevices.cameraId,selectedDevices.cameraIds,selectedDevices.cameraIdentities]);
   const r=window.cameraIdentity.reconcile(selectedDevices,cameras);
@@ -1442,7 +1451,7 @@ async function refreshVideoDevicesInner() {
   if(changed)await persistScenes(true);
   if(before!==JSON.stringify([selectedDevices.cameraId,selectedDevices.cameraIds,selectedDevices.cameraIdentities]))await saveDeviceSelections();
   const connected=new Set(cameras.map(d=>d.deviceId));
-  for(const [id,entry] of cameraCaptures||[]){if(!connected.has(id)||(entry.stream&&!window.cameraLifecycle.live(entry.stream)))discardCameraCapture(id,entry);}
+  for(const [id,entry] of cameraCaptures||[]){if(!connected.has(id)||!window.cameraLifecycle.captureHealthy(entry,performance.now(),!document.hidden))discardCameraCapture(id,entry);}
   cameraFailedAt=0;
   const select = document.getElementById('video-device');
   const previous = select.value || selectedDevices.cameraId || '';
@@ -2939,6 +2948,14 @@ function discardCameraCapture(id,entry=cameraCaptures?.get(id)){
  if(entry.video)entry.video.srcObject=null;
  if(cameraStream&&cameraStream===entry.stream){cameraStream=null;sceneCameraPreview.srcObject=null;document.getElementById('camera-preview').srcObject=null;}
 }
+function cameraZoomRange(id){return window.hardwareZoom.range(cameraCaptures?.get(id)?.stream?.getVideoTracks()[0]);}
+function syncHardwareZoom(id,previous=[]){
+ const entry=cameraCaptures?.get(id),track=entry?.stream?.getVideoTracks()[0];if(!window.hardwareZoom.range(track))return;
+ const f=window.streamVideoEffects.forDevice(selectedDevices.videoEffects,id).findLast(f=>f.type==='hardwareZoom'&&f.enabled);
+ if(!f&&!previous.some(f=>f.type==='hardwareZoom'))return;
+ entry.zoomControl ||= window.hardwareZoom.controller(track,e=>{document.getElementById('video-message').textContent='Hardware zoom: '+(e.message||e.name);});
+ void entry.zoomControl(f?.value??0);
+}
 async function openCameraInput(id){
  if(!id||!cameraIds().includes(id))throw Error('Camera is not registered in Video Devices.');
  if(window.wirelessCameras?.is(id))return {stream:window.wirelessCameras.video(id)?.srcObject||null};
@@ -2949,13 +2966,13 @@ async function openCameraInput(id){
  const valid=()=>cameraCaptures.get(id)===entry&&cameraIds().includes(id);
  entry.promise=(async()=>{
  const t=cameraStream?.getVideoTracks()[0];
- entry.stream=t?.getSettings().deviceId===id&&t.readyState==='live'?cameraStream:await window.cameraLifecycle.acquire(()=>navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:id}},audio:false}),valid);
+ entry.stream=t?.getSettings().deviceId===id&&t.readyState==='live'?cameraStream:await window.cameraLifecycle.acquire(()=>navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:id},zoom:true},audio:false}),valid);
  if(!valid())throw Error('Camera was removed');
- for(const track of entry.stream.getVideoTracks())track.addEventListener('ended',()=>{if(cameraCaptures.get(id)===entry){discardCameraCapture(id,entry);cameraFailedAt=0;applyScene();}},{once:true});
+ for(const track of entry.stream.getVideoTracks())track.addEventListener('ended',()=>{if(cameraCaptures.get(id)===entry){discardCameraCapture(id,entry);cameraFailedAt=0;scheduleVideoRecovery();applyScene();}},{once:true});
  const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=entry.stream;entry.video=v;await window.cameraLifecycle.timeout(v.play(),5000);
  if(!valid()||!window.cameraLifecycle.live(entry.stream))throw Error('Camera capture ended');
  if(id===selectedDevices.cameraId){cameraStream=entry.stream;sceneCameraPreview.srcObject=entry.stream;const p=document.getElementById('camera-preview');p.srcObject=entry.stream;p.hidden=false;}
- applyScene();return entry;
+ syncHardwareZoom(id);applyScene();return entry;
  })().catch(e=>{if(cameraCaptures.get(id)===entry)discardCameraCapture(id,entry);else window.cameraLifecycle.stop(entry.stream);throw e;});
  return entry.promise;
 }
@@ -3160,7 +3177,8 @@ async function recoverMixInputs(){
  }
 }
 window.setInterval(()=>void recoverMixInputs(),2000);
-navigator.mediaDevices?.addEventListener('devicechange',()=>{void refreshAudioDevices().then(()=>{syncMonitoring();return recoverMixInputs();}).catch(()=>{});void refreshVideoDevices().catch(()=>{});});
+navigator.mediaDevices?.addEventListener('devicechange',()=>{void refreshAudioDevices().then(()=>{syncMonitoring();return recoverMixInputs();}).catch(()=>{});scheduleVideoRecovery();});
+window.setInterval(()=>void recoverVideoDevices(),3000);
 function readMixPeak(meter){
  if(!meter)return -60;
  meter.node.getFloatTimeDomainData(meter.buffer);let peak=0;

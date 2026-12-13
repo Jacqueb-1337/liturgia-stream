@@ -21,6 +21,7 @@ const types=Object.freeze({
  perspective:['3D perspective','cube',0,100,1,45,'%'],
  crop:['Crop / framing','crop',0,100,1,100,'%'],
  pan:['Pan / tilt','arrows-up-down-left-right',0,100,1,0,'%'],
+ hardwareZoom:['Hardware zoom (USB)','magnifying-glass-plus',0,100,1,0,'%'],
  zoom:['Digital zoom','magnifying-glass-plus',100,500,1,100,'%'],
  position:['Position and scale','up-right-and-down-left-from-center',10,300,1,100,'%'],
  aspect:['Aspect ratio','expand',0,1,1,0,''],
@@ -90,6 +91,7 @@ const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 function active(f){
  if(!f.enabled||!Object.hasOwn(types,f.type))return false;
  switch(f.type){
+ case 'hardwareZoom':return false;
  case 'crop':return f.width!==100||f.height!==100;
  case 'pan':return !f.cropId&&!!(f.x||f.y);
  case 'zoom':return f.value!==100;
