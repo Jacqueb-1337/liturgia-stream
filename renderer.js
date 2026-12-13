@@ -154,7 +154,7 @@ function syncWidgetReceivers(){
  widgetRequests.clear();for(const r of requested)widgetRequests.set(r.id,r);
  window.liturgiaStream.syncWidgets(requested);
 }
-window.liturgiaStream.onWidgetFrame(async data=>{try{if(!widgetRequests.has(data.id))return;const frame=await createImageBitmap(new Blob([data.png],{type:'image/png'}));if(!widgetRequests.has(data.id)){frame.close();return;}widgetFrames.get(data.id)?.close();widgetFrames.set(data.id,frame);applyScene();}finally{window.liturgiaStream.ackWidget(data.id);}});
+window.liturgiaStream.onWidgetFrame(async data=>{try{if(!widgetRequests.has(data.id))return;const frame=await createImageBitmap(new Blob([data.png],{type:'image/png'}));if(!widgetRequests.has(data.id)){frame.close();return;}const first=!widgetFrames.has(data.id);widgetFrames.get(data.id)?.close();widgetFrames.set(data.id,frame);if(first)applyScene();}catch(e){console.warn("Widget frame decode failed",e?.message||String(e));}finally{window.liturgiaStream.ackWidget(data.id);}});
 function updateProgramReceivers() {
   syncWidgetReceivers();
   const instance=instancesByKey.get(selectedInstanceKey);
@@ -348,13 +348,40 @@ function drawCustomLayer(ctx, layer) {
 }
 
 function beginProgramTransition(){
- if(!liveProgramCanvas||!liveProgramCanvas.width)return;const previous=document.createElement('canvas');previous.width=liveProgramCanvas.width;previous.height=liveProgramCanvas.height;previous.getContext('2d').drawImage(liveProgramCanvas,0,0);const now=performance.now();programTransition={previous,oldScene:programTransition?null:liveSceneSnapshot,start:null,deadline:now+1000};
+ if(!liveProgramCanvas||!liveProgramCanvas.width)return;
+ const previous=document.createElement('canvas');previous.width=liveProgramCanvas.width;previous.height=liveProgramCanvas.height;previous.getContext('2d').drawImage(liveProgramCanvas,0,0);
+ programTransition={previous,oldScene:programTransition?null:liveSceneSnapshot,exit:window.sceneTransitions.normalize(liveSceneSnapshot?.transition),start:null,deadline:performance.now()+1000};
 }
-function transitionProgress(t,scene){const now=performance.now();if(t.start===null){const missing=scene?.custom&&programSocket?.readyState===WebSocket.OPEN&&scene.layers.some(l=>l.visible&&(l.type==='program'&&!programReceivers.get(l.id)?.frame||l.type==='widgets'&&!widgetFrames.get(l.id)));if(missing&&now<t.deadline)return 0;t.start=now;}return window.programReveal.progress((now-t.start)/1000);}
+const transitionBuffers=new WeakMap();
+function transitionImage(ctx,scene,slot,w,h){
+ let buffers=transitionBuffers.get(ctx);if(!buffers){buffers={};transitionBuffers.set(ctx,buffers);}
+ let c=buffers[slot];if(!c)c=buffers[slot]=document.createElement('canvas');
+ const width=Math.max(1,ctx.canvas.width),height=Math.max(1,ctx.canvas.height);
+ if(c.width!==width||c.height!==height){c.width=width;c.height=height;}
+ const bc=c.getContext('2d');bc.setTransform(width/w,0,0,height/h,0,0);paintSceneContent(bc,scene,w,h);return c;
+}
+function drawTransitionImage(ctx,image,f,w,h){
+ ctx.save();ctx.globalAlpha=f.alpha;
+ if(f.clip){ctx.beginPath();ctx.rect(f.clip.x,f.clip.y,f.clip.w,f.clip.h);ctx.clip();}
+ ctx.translate(w/2+f.x,h/2+f.y);ctx.scale(f.scale,f.scale);ctx.drawImage(image,-w/2,-h/2,w,h);ctx.restore();
+}
 function paintScene(ctx,scene){
- const r=logicalSize(ctx===liveProgramContext?ctx.canvas:sceneFormat);
- ctx.save();ctx.setTransform(ctx.canvas.width/r.width,0,0,ctx.canvas.height/r.height,0,0);
- try{const t=programTransition;const active=outputActive&&t&&(ctx===liveProgramContext||ctx===previewContext);if(!active){paintSceneContent(ctx,scene,r.width,r.height);}else{const p=transitionProgress(t,scene);if(p>=1){programTransition=null;queueMicrotask(()=>{updateProgramReceivers();applyScene();});paintSceneContent(ctx,scene,r.width,r.height);}else{if(t.oldScene)paintSceneContent(ctx,t.oldScene,r.width,r.height);else ctx.drawImage(t.previous,0,0,r.width,r.height);ctx.save();try{const box=window.programReveal.bounds(p,r.width,r.height);ctx.beginPath();if(ctx.roundRect)ctx.roundRect(box.x,box.y,box.w,box.h,Math.min(box.w/2,box.h/2,24*(1-p)*r.width/1920));else ctx.rect(box.x,box.y,box.w,box.h);ctx.clip();paintSceneContent(ctx,scene,r.width,r.height);}finally{ctx.restore();}}}}finally{ctx.restore();}
+ const r=logicalSize(ctx===liveProgramContext?ctx.canvas:sceneFormat),w=r.width,h=r.height,T=window.sceneTransitions;
+ ctx.save();ctx.setTransform(ctx.canvas.width/w,0,0,ctx.canvas.height/h,0,0);
+ try{
+ const t=programTransition;if(!outputActive||!t||(ctx!==liveProgramContext&&ctx!==previewContext)){paintSceneContent(ctx,scene,w,h);return;}
+ const enter=T.normalize(scene?.transition),exit=t.exit,now=performance.now();
+ if(t.start===null){
+ const missing=scene?.custom&&scene.layers.some(l=>l.visible&&(l.type==='program'&&programSocket?.readyState===WebSocket.OPEN&&!programReceivers.get(l.id)?.frame||l.type==='widgets'&&(l.widget?.mode==='independent'||programSocket?.readyState===WebSocket.OPEN)&&!widgetFrames.get(l.id)));
+ if(missing&&now<t.deadline){ctx.drawImage(t.previous,0,0,w,h);return;}t.start=now;
+ }
+ const a=T.duration(enter.entry,enter.entryMs),b=T.duration(exit.exit,exit.exitMs),elapsed=now-t.start;
+ if(elapsed>=Math.max(a,b)){programTransition=null;queueMicrotask(()=>{updateProgramReceivers();applyScene();});paintSceneContent(ctx,scene,w,h);return;}
+ const incoming=transitionImage(ctx,scene,'next',w,h),outgoing=t.oldScene?transitionImage(ctx,t.oldScene,'old',w,h):t.previous;
+ ctx.fillStyle='#000';ctx.fillRect(0,0,w,h);
+ const f=T.sample(enter.entry,a?T.progress(elapsed,a):1,true,w,h),g=T.sample(exit.exit,b?T.progress(elapsed,b):1,false,w,h);
+ if(enter.entry==='none'){drawTransitionImage(ctx,incoming,f,w,h);drawTransitionImage(ctx,outgoing,g,w,h);}else{drawTransitionImage(ctx,outgoing,g,w,h);drawTransitionImage(ctx,incoming,f,w,h);}
+ }finally{ctx.restore();}
 }
 function paintSceneContent(ctx, scene,W,H) {
   ctx.fillStyle = '#000';
@@ -384,7 +411,9 @@ function paintSceneContent(ctx, scene,W,H) {
   }
 }
 
-let lastOperatorPreviewPaint=0;
+let lastOperatorPreviewPaint=0,sceneScrollUntil=0;
+const scenesPage=document.getElementById('page-scenes');
+scenesPage.addEventListener('scroll',()=>{sceneScrollUntil=performance.now()+160;},{capture:true,passive:true});
 function paintOperatorPreview(canvas,context,scene){
   if(!canvas.getClientRects().length)return;
   const rect=canvas.getBoundingClientRect(),format=sceneFormat||{width:1920,height:1080},dpr=window.devicePixelRatio||1;
@@ -396,18 +425,20 @@ function paintOperatorPreview(canvas,context,scene){
 }
 function drawPreview() {
   const scene=currentScene(),now=performance.now();
-  const period=1000/Math.min(60,Math.max(5,sceneFormat?.fps||30));
+  const scrolling=scenesPage.classList.contains('active')&&now<sceneScrollUntil;
+  const period=1000/Math.min(scrolling?12:30,Math.max(5,sceneFormat?.fps||30));
   if(now-lastOperatorPreviewPaint>=period){
     lastOperatorPreviewPaint=now-((now-lastOperatorPreviewPaint)%period);
     paintOperatorPreview(preview,previewContext,programScene());
     if(scene?.custom&&!customEditor.hidden&&editorCanvas.getClientRects().length)paintOperatorPreview(editorCanvas,editorContext,scene);
   }
   if(!outputActive)restreamComment=null;
-  if (now - thumbnailLastDraw > 300) {
+  if (!scrolling&&scenesPage.classList.contains('active')&&now-thumbnailLastDraw>500) {
     thumbnailLastDraw = now;
     for (const item of scenes) {
       const thumbnail = sceneThumbnailCanvases.get(item.id);
       if (!thumbnail || !thumbnail.getClientRects().length) continue;
+      const bounds=thumbnail.getBoundingClientRect(),dock=sceneList.getBoundingClientRect();if(bounds.bottom<=dock.top||bounds.top>=dock.bottom)continue;
       const context = thumbnail.getContext('2d');
       context.save();
       paintScene(context, item); context.restore();
@@ -847,20 +878,23 @@ function applySceneAudioEdit(scene,rows){
  void persistScenes(true);renderSceneAudioSources(scene);
 }
 function renderSceneAudioSources(scene=currentScene()){
- const list=document.getElementById('scene-audio-list'),choices=document.getElementById('scene-audio-choices'),reset=document.getElementById('scene-audio-inherit'),add=document.getElementById('scene-audio-add');
- if(!list||!scene)return;
- const inputs=audioInputs(),rows=window.sceneAudio.sources(scene,inputs);
- list.replaceChildren();choices.replaceChildren();choices.hidden=true;
- const button=(label,click)=>{const b=document.createElement('button');b.type='button';b.className='button secondary';b.textContent=label;b.onclick=click;return b;};
- const edit=(id,action)=>applySceneAudioEdit(scene,window.sceneAudio.edit(scene,inputs,id,action));
+ const list=document.getElementById('scene-audio-list'),add=document.getElementById('scene-audio-add');if(!list||!scene)return;
+ const inputs=audioInputs(),rows=window.sceneAudio.sources(scene),editing=list.classList.contains('source-editing');
+ list.replaceChildren();
+ const edit=(id,action)=>{if(currentScene()===scene)applySceneAudioEdit(scene,window.sceneAudio.edit(scene,inputs,id,action));};
  for(const r of rows){
- const row=document.createElement('div');row.className='layer-row';
- const name=document.createElement('span');name.className='layer-select';name.textContent=inputs.find(i=>i.id===r.id)?.label||((selectedDevices.removedAudioIdentities||[]).find(i=>i.id===r.id)?.label||'Audio source')+' (not added)';
- row.append(name,button(r.muted?'Unmute':'Mute',()=>edit(r.id,'mute')),button('Remove',()=>edit(r.id,'remove')));list.append(row);
+ const row=document.createElement('div');row.className='layer-row';row.dataset.layerId=r.id;
+ const name=document.createElement('button');name.type='button';name.className='button secondary layer-select';name.textContent=r.id===window.sceneAudio.MASTER?'Master (all mixer inputs)':inputs.find(i=>i.id===r.id)?.label||((selectedDevices.removedAudioIdentities||[]).find(i=>i.id===r.id)?.label||'Audio source')+' (not added)';
+ const actions=document.createElement('div');actions.className='source-actions';actions.inert=editing;
+ const control=(icon,title,callback)=>{const b=document.createElement('button');b.type='button';b.className='button secondary';b.title=title;b.setAttribute('aria-label',title+' '+name.textContent);b.innerHTML='<i aria-hidden="true" class="'+icon+'"></i>';b.onclick=callback;b.style.setProperty('--action-index',actions.children.length);actions.append(b);};
+ control(r.muted?'fa-solid fa-volume-xmark':'fa-solid fa-volume-high',r.muted?'Unmute':'Mute',()=>edit(r.id,'mute'));
+ const move=delta=>{if(currentScene()!==scene)return;const next=window.sceneAudio.sources(scene),i=next.findIndex(x=>x.id===r.id),j=i+delta;if(j<0||j>=next.length)return;[next[i],next[j]]=[next[j],next[i]];applySceneAudioEdit(scene,next);};
+ control('fa-solid fa-arrow-up','Move up',()=>move(-1));control('fa-solid fa-arrow-down','Move down',()=>move(1));
+ const trash=document.createElement('button');trash.type='button';trash.className='source-trash button';trash.title='Remove '+name.textContent;trash.setAttribute('aria-label',trash.title);trash.innerHTML='<i class="fa-solid fa-trash-can" aria-hidden="true"></i>';trash.inert=!editing;
+ trash.onclick=()=>{if(currentScene()!==scene)return;cancelSourceDrag();const before=new Map([...list.children].map(r=>[r.dataset.layerId,r.getBoundingClientRect().top]));const ghost=reducedSourceMotion()?null:sourceGhost(row);edit(r.id,'remove');if(ghost){sourceFlip(before,[...list.children]);ghost.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.92)'}],{duration:230,fill:'forwards'}).finished.catch(()=>{}).finally(()=>ghost.remove());}};
+ row.append(name,actions,trash);list.append(row);
  }
- for(const i of inputs.filter(i=>!rows.some(r=>r.id===i.id)))choices.append(button(i.label||'Audio input',()=>edit(i.id,'add')));
- add.disabled=!choices.childElementCount;add.onclick=()=>{choices.hidden=!choices.hidden;};
- reset.hidden=!Array.isArray(scene.audioSources);reset.onclick=()=>applySceneAudioEdit(scene,null);
+ add.disabled=false;
 }
 function updateWidget(layer,patch,visibility=false){
  const old=window.widgetConfig.normalize(layer.widget);layer.widget=window.widgetConfig.normalize({...old,...patch});
@@ -876,7 +910,7 @@ function renderWidgetEditor(layer){
  if(w.mode!=='independent')return;
  choice('Widget type',w.kind,[['timer','Timer'],['lowerthird','Lower third'],['alert','Alert']],kind=>updateWidget(layer,{kind,params:{},layout:null}));
  choice('Visibility',String(w.shown),[['true','Show'],['false','Hide']],v=>updateWidget(layer,{shown:v==='true'},true));
- const opts={animation:['slide','fade','scale'],theme:['default','minimal','modern','broadcast'],position:['bottomleft','topleft','bottomright','topright'],style:['1','2','3','4','5','6','7'],boxAlign:['left','center','right']};
+ const opts={font:window.widgetConfig.fonts,animation:['slide','fade','scale'],theme:['default','minimal','modern','broadcast'],position:['bottomleft','topleft','bottomright','topright'],style:['1','2','3','4','5','6','7'],boxAlign:['left','center','right']};
  for(const [key,value] of Object.entries(w.params)){
  if(opts[key]){choice(key,value,opts[key].map(x=>[x,x]),v=>updateWidget(layer,{params:{...w.params,[key]:v}}));continue;}
  const field=label(key),input=document.createElement('input');input.type=/^#[a-f0-9]{6}$/i.test(value)?'color':key==='seconds'?'number':'text';if(key==='seconds')input.min=0;input.value=value;field.append(input);input.onchange=()=>updateWidget(layer,{params:{...window.widgetConfig.normalize(layer.widget).params,[key]:input.value}});
@@ -885,13 +919,23 @@ function renderWidgetEditor(layer){
  for(const key of ['entry','exit'])choice(key+' animation',w[key],window.widgetConfig.animations.map(x=>[x,x]),v=>updateWidget(layer,{[key]:v}));
  if(w.kind==='timer'){const b=document.createElement('button');b.className='button secondary';b.textContent='Restart timer';b.onclick=()=>updateWidget(layer,{revision:window.widgetConfig.normalize(layer.widget).revision+1});panel.append(b);}
 }
+function renderSceneTransitionSettings(scene){
+ const t=window.sceneTransitions.normalize(scene.transition);
+ for(const side of ['entry','exit']){
+ const field=document.getElementById('scene-'+side+'-animation'),duration=document.getElementById('scene-'+side+'-duration');
+ if(!field.options.length)field.replaceChildren(...window.sceneTransitions.kinds.map(k=>new Option(k==='none'?'None':k.replace(/-/g,' ').replace(/^./,c=>c.toUpperCase()),k)));
+ field.value=t[side];duration.value=t[side+'Ms'];duration.disabled=t[side]==='none';
+ const edit=()=>{if(currentScene()!==scene)return;scene.transition=window.sceneTransitions.normalize({...window.sceneTransitions.normalize(scene.transition),[side]:field.value,[side+'Ms']:Number(duration.value)});duration.disabled=field.value==='none';void persistScenes(true);};
+ field.onchange=edit;duration.onchange=edit;
+ }
+}
 function renderCustomEditor() {
   const scene = currentScene();
   customEditor.hidden = !scene?.custom; document.getElementById("reset-builtin-scene").hidden=!isBuiltinScene(scene); document.getElementById("remove-custom-scene").hidden=isBuiltinScene(scene);
   if (!scene?.custom) {window.sourceEffectRackUi?.close();return;}
   document.getElementById('custom-scene-name').value = scene.name;
   if (!scene.layers.some((layer) => layer.id === selectedLayerId)) selectedLayerId = scene.layers.at(-1)?.id || '';
-  layerList.replaceChildren();renderSceneAudioSources(scene);
+  layerList.replaceChildren();renderSceneAudioSources(scene);renderSceneTransitionSettings(scene);
   for (let index = scene.layers.length - 1; index >= 0; index--) {
     const layer = scene.layers[index];
     if (layer.type === 'image') loadLayerImage(layer.imagePath);
@@ -1014,6 +1058,11 @@ document.getElementById('custom-scene-name').addEventListener('change', (event) 
   scene.name = event.target.value.trim().slice(0, 48) || scene.name;
   renderScenes(); persistScenes();
 });
+window.createSourceAddMenu(document.getElementById('scene-audio-add'),id=>{
+ const scene=currentScene();if(!scene?.custom)return;
+ const inputs=audioInputs();if(!window.sceneAudio.choices(scene,inputs).some(i=>i.id===id))return;
+ applySceneAudioEdit(scene,window.sceneAudio.edit(scene,inputs,id,'add'));
+},{id:'scene-audio-add-menu',label:'Add scene audio source',options:()=>window.sceneAudio.choices(currentScene(),audioInputs()).map(i=>[i.id,i.label||'Audio input',i.id===window.sceneAudio.MASTER?'sliders':'microphone'])});
 window.createSourceAddMenu(document.getElementById('add-layer'), type => {
   const scene = currentScene();
   if (!scene?.custom || scene.layers.length >= 20) { sceneMessage.textContent = 'Maximum of 20 layers reached.'; return; }
@@ -1380,7 +1429,7 @@ async function refreshVideoDevices(){
  return videoRefreshPending;
 }
 async function refreshVideoDevicesInner() {
-  const devices = await navigator.mediaDevices?.enumerateDevices?.().catch(()=>[]) || [];
+  const devices = await navigator.mediaDevices.enumerateDevices();
   const cameras = devices.filter(d=>d.kind==='videoinput'&&d.deviceId);
   const before=JSON.stringify([selectedDevices.cameraId,selectedDevices.cameraIds,selectedDevices.cameraIdentities]);
   const r=window.cameraIdentity.reconcile(selectedDevices,cameras);
@@ -1392,13 +1441,17 @@ async function refreshVideoDevicesInner() {
   }
   if(changed)await persistScenes(true);
   if(before!==JSON.stringify([selectedDevices.cameraId,selectedDevices.cameraIds,selectedDevices.cameraIdentities]))await saveDeviceSelections();
-  if(Object.keys(r.remap).length){cameraFailedAt=0;applyScene();}
+  const connected=new Set(cameras.map(d=>d.deviceId));
+  for(const [id,entry] of cameraCaptures||[]){if(!connected.has(id)||(entry.stream&&!window.cameraLifecycle.live(entry.stream)))discardCameraCapture(id,entry);}
+  cameraFailedAt=0;
   const select = document.getElementById('video-device');
   const previous = select.value || selectedDevices.cameraId || '';
   select.replaceChildren(new Option(cameras.length ? 'Choose a camera' : 'No camera found', ''));
   for (const device of cameras) select.add(new Option(device.label || 'Camera', device.deviceId));
   window.wirelessCameras?.addOptions(select);
   if ([...select.options].some(o=>o.value===previous)) select.value = previous;renderMediaDeviceLists();renderLayerCameraDevice(selectedLayer());
+  applyScene();
+  for(const id of cameraIds().filter(id=>connected.has(id)))void openCameraInput(id).catch(e=>{document.getElementById('video-message').textContent='Camera: '+e.message;});
   const wirelessCount=selectedDevices.wirelessCameras?.length||0;
   document.getElementById('video-message').textContent = (wirelessCount || cameras.length) ? ''
     : 'No camera found. Connect a webcam or capture card, then refresh.';
@@ -1675,7 +1728,7 @@ async function loadStreamConfig() {
     selectedDevices = config.devices || selectedDevices;reconcileWirelessAudioSlots();renderMediaDeviceLists();renderMonitorOutputs();
     void window.wirelessCameras?.initialize();
     const output=config.output||{};setCanvasFormat(output);
-    scenes=Array.isArray(config.scenes)?config.scenes.map(s=>isBuiltinScene(s)&&!s.custom?{...defaultEditableScene(s.id),...(Array.isArray(s.audioSources)?{audioSources:s.audioSources}:{})}:s):[];for(const s of scenes)for(const l of s.layers||[])l.videoEffects=window.streamVideoEffects.normalizeChain(l.videoEffects);
+    scenes=Array.isArray(config.scenes)?config.scenes.map(s=>isBuiltinScene(s)&&!s.custom?{...defaultEditableScene(s.id),transition:s.transition,...(Array.isArray(s.audioSources)?{audioSources:s.audioSources}:{})}:s):[];for(const s of scenes)for(const l of s.layers||[])l.videoEffects=window.streamVideoEffects.normalizeChain(l.videoEffects);
     document.getElementById("restream-auto-restore").checked=config.restreamAutoRestore===true;
     activeSceneId=config.activeSceneId||'camera-program';confirmedSceneId=activeSceneId;renderScenes();
     const preset = Object.entries(presetOutput).find(([, value]) =>
@@ -2738,6 +2791,13 @@ sourceEditButton.onclick=()=>{
  for(const row of layerList.children){row.querySelector('.source-actions').inert=editing;row.querySelector('.source-trash').inert=!editing;}
 };
 
+const audioSourceEditButton=document.getElementById('edit-audio-sources');
+audioSourceEditButton.onclick=()=>{
+ cancelSourceDrag();const list=document.getElementById('scene-audio-list'),editing=list.classList.toggle('source-editing');
+ audioSourceEditButton.setAttribute('aria-pressed',String(editing));audioSourceEditButton.title=editing?'Done editing':'Edit audio sources';audioSourceEditButton.setAttribute('aria-label',audioSourceEditButton.title);
+ audioSourceEditButton.firstElementChild.className=editing?'fa-solid fa-check':'fa-solid fa-pen';
+ for(const row of list.children){row.querySelector('.source-actions').inert=editing;row.querySelector('.source-trash').inert=!editing;}
+};
 let sourceDrag=null,sourceDragRAF=0;
 const reducedSourceMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
 function sourceGhost(row){
@@ -2756,11 +2816,11 @@ function sourceDragTick(){
  const scroller=d.scroller,r=scroller.getBoundingClientRect();
  const edge=Math.min(48,r.height/4),delta=d.y<r.top+edge?-Math.min(14,(r.top+edge-d.y)/3):d.y>r.bottom-edge?Math.min(14,(d.y-r.bottom+edge)/3):0;
  if(delta)scroller.scrollTop+=delta;
- const siblings=[...layerList.children].filter(r=>r!==d.row);
+ const siblings=[...d.list.children].filter(r=>r!==d.row);
  const target=siblings.find(r=>d.y<r.getBoundingClientRect().top-(getComputedStyle(r).transform==="none"?0:new DOMMatrixReadOnly(getComputedStyle(r).transform).m42)+r.offsetHeight/2);
  if((target||null)!==d.row.nextElementSibling){
  const before=new Map(siblings.map(r=>[r.dataset.layerId,r.getBoundingClientRect().top]));
- if(target)target.before(d.row);else layerList.append(d.row);
+ if(target)target.before(d.row);else d.list.append(d.row);
  sourceFlip(before,siblings);}
  sourceDragRAF=requestAnimationFrame(sourceDragTick);
 }
@@ -2768,20 +2828,20 @@ function sourceDragTick(){
 function cancelSourceDrag(){
  const d=sourceDrag;if(!d)return;sourceDrag=null;cancelAnimationFrame(sourceDragRAF);sourceDragRAF=0;
  d.clone?.remove();d.row.classList.remove('dragging');
- if(layerList.hasPointerCapture(d.id))layerList.releasePointerCapture(d.id);
- if(currentScene()===d.scene&&d.row.isConnected&&d.clone)renderCustomEditor();
+ if(d.list.hasPointerCapture(d.id))d.list.releasePointerCapture(d.id);
+ if(currentScene()===d.scene&&d.row.isConnected&&d.clone){if(d.list===layerList)renderCustomEditor();else renderSceneAudioSources(d.scene);}
 }
-layerList.addEventListener('pointerdown',e=>{
- if(sourceDrag||!layerList.classList.contains('source-editing')||e.button!==0||e.target.closest('.source-trash'))return;
+for(const list of [layerList,document.getElementById('scene-audio-list')])list.addEventListener('pointerdown',e=>{
+ if(sourceDrag||!list.classList.contains('source-editing')||e.button!==0||e.target.closest('.source-trash'))return;
  const row=e.target.closest('.layer-row');if(!row)return;
- let scroller=layerList;while(scroller.parentElement&&getComputedStyle(scroller).overflowY!=='auto'&&getComputedStyle(scroller).overflowY!=='scroll')scroller=scroller.parentElement;
- sourceDrag={row,id:e.pointerId,start:e.clientY,y:e.clientY,scene:currentScene(),clone:null,scroller};
+ let scroller=list;while(scroller.parentElement&&getComputedStyle(scroller).overflowY!=='auto'&&getComputedStyle(scroller).overflowY!=='scroll')scroller=scroller.parentElement;
+ sourceDrag={list,row,id:e.pointerId,start:e.clientY,y:e.clientY,scene:currentScene(),clone:null,scroller};
  e.preventDefault();
 });
 window.addEventListener('pointermove',e=>{
  const d=sourceDrag;if(!d||d.id!==e.pointerId)return;if(e.pointerType==="mouse"&&e.buttons===0){cancelSourceDrag();return;}d.y=e.clientY;
  if(!d.clone){if(Math.abs(e.clientY-d.start)<5)return;
-  const r=d.row.getBoundingClientRect();d.offset=d.start-r.top;d.clone=sourceGhost(d.row);try{layerList.setPointerCapture(e.pointerId);}catch{}d.row.classList.add('dragging');sourceDragRAF=requestAnimationFrame(sourceDragTick);}
+  const r=d.row.getBoundingClientRect();d.offset=d.start-r.top;d.clone=sourceGhost(d.row);try{d.list.setPointerCapture(e.pointerId);}catch{}d.row.classList.add('dragging');sourceDragRAF=requestAnimationFrame(sourceDragTick);}
  d.clone.style.transform='translateY('+(e.clientY-d.offset-parseFloat(d.clone.style.top))+'px)';
 });
 function finishSourceDrag(e){
@@ -2792,10 +2852,12 @@ function finishSourceDrag(e){
  if(!d.clone)return;
  const from=d.clone.getBoundingClientRect(),to=d.row.getBoundingClientRect();d.row.classList.remove('dragging');d.clone.remove();
  if(currentScene()===d.scene&&d.row.isConnected){
-  const order=[...layerList.children].map(r=>r.dataset.layerId).reverse(),map=new Map(d.scene.layers.map(l=>[l.id,l]));
+  const order=[...d.list.children].map(r=>r.dataset.layerId);
+  if(d.list!==layerList){const map=new Map(window.sceneAudio.sources(d.scene).map(r=>[r.id,r]));if(order.length===map.size&&order.every(id=>map.has(id)))applySceneAudioEdit(d.scene,order.map(id=>map.get(id)));else renderSceneAudioSources(d.scene);}
+  else{order.reverse();const map=new Map(d.scene.layers.map(l=>[l.id,l]));
   if(order.length===map.size&&order.every(id=>map.has(id))){d.scene.layers=order.map(id=>map.get(id));persistScenes();}
-  renderCustomEditor();applyScene();
-  const row=[...layerList.children].find(r=>r.dataset.layerId===d.row.dataset.layerId);
+  renderCustomEditor();applyScene();}
+  const row=[...d.list.children].find(r=>r.dataset.layerId===d.row.dataset.layerId);
   if(row&&!reducedSourceMotion())row.animate([{transform:'translateY('+(from.top-to.top)+'px)'},{transform:'none'}],{duration:220,easing:'cubic-bezier(.2,.8,.2,1)'});
  }
 }
@@ -2806,7 +2868,7 @@ window.addEventListener('keydown',e=>{if(e.key==='Escape'&&sourceDrag)cancelSour
 
 
 
-layerList.addEventListener('click',e=>{if(layerList.classList.contains('source-editing')&&e.target.closest('.layer-select')){e.preventDefault();e.stopImmediatePropagation();}},true);
+for(const list of [layerList,document.getElementById('scene-audio-list')])list.addEventListener('click',e=>{if(list.classList.contains('source-editing')&&e.target.closest('.layer-select')){e.preventDefault();e.stopImmediatePropagation();}},true);
 
 var sceneFormat;
 function logicalSize(format=sceneFormat||{width:1920,height:1080}){
@@ -2869,22 +2931,32 @@ function cameraForLayer(layer){
  if(!cameraIds().includes(id))return null;
  if(window.wirelessCameras?.is(id))return window.wirelessCameras.video(id);
  const v=cameraCaptures?.get(id)?.video;
- return v?.readyState>=2?v:(!layer.deviceId||layer.deviceId===selectedDevices.cameraId)&&cameraStream&&sceneCameraPreview.readyState>=2?sceneCameraPreview:null;
+ return v?.readyState>=2&&window.cameraLifecycle.live(v.srcObject)?v:cameraStream?.getVideoTracks().some(t=>t.readyState==='live'&&t.getSettings().deviceId===id)&&sceneCameraPreview.readyState>=2?sceneCameraPreview:null;
+}
+function discardCameraCapture(id,entry=cameraCaptures?.get(id)){
+ if(!entry||cameraCaptures?.get(id)!==entry)return;
+ cameraCaptures.delete(id);window.cameraLifecycle.stop(entry.stream);
+ if(entry.video)entry.video.srcObject=null;
+ if(cameraStream&&cameraStream===entry.stream){cameraStream=null;sceneCameraPreview.srcObject=null;document.getElementById('camera-preview').srcObject=null;}
 }
 async function openCameraInput(id){
  if(!id||!cameraIds().includes(id))throw Error('Camera is not registered in Video Devices.');
  if(window.wirelessCameras?.is(id))return {stream:window.wirelessCameras.video(id)?.srcObject||null};
  cameraCaptures ||= new Map();
- const old=cameraCaptures.get(id);if(old)return old.promise;
+ const old=cameraCaptures.get(id);if(old&&(!old.stream||window.cameraLifecycle.live(old.stream)))return old.promise;
+ if(old)discardCameraCapture(id,old);
  const entry={};cameraCaptures.set(id,entry);
+ const valid=()=>cameraCaptures.get(id)===entry&&cameraIds().includes(id);
  entry.promise=(async()=>{
  const t=cameraStream?.getVideoTracks()[0];
- entry.stream=t?.getSettings().deviceId===id&&t.readyState==='live'?cameraStream:await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:id}},audio:false});
- if(!cameraIds().includes(id)){entry.stream.getTracks().forEach(t=>t.stop());throw Error('Camera was removed');}
- const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=entry.stream;entry.video=v;await v.play();
+ entry.stream=t?.getSettings().deviceId===id&&t.readyState==='live'?cameraStream:await window.cameraLifecycle.acquire(()=>navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:id}},audio:false}),valid);
+ if(!valid())throw Error('Camera was removed');
+ for(const track of entry.stream.getVideoTracks())track.addEventListener('ended',()=>{if(cameraCaptures.get(id)===entry){discardCameraCapture(id,entry);cameraFailedAt=0;applyScene();}},{once:true});
+ const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=entry.stream;entry.video=v;await window.cameraLifecycle.timeout(v.play(),5000);
+ if(!valid()||!window.cameraLifecycle.live(entry.stream))throw Error('Camera capture ended');
  if(id===selectedDevices.cameraId){cameraStream=entry.stream;sceneCameraPreview.srcObject=entry.stream;const p=document.getElementById('camera-preview');p.srcObject=entry.stream;p.hidden=false;}
  applyScene();return entry;
- })().catch(e=>{cameraCaptures.delete(id);entry.stream?.getTracks().forEach(t=>t.stop());throw e;});
+ })().catch(e=>{if(cameraCaptures.get(id)===entry)discardCameraCapture(id,entry);else window.cameraLifecycle.stop(entry.stream);throw e;});
  return entry.promise;
 }
 var cameraFailedAt;
@@ -2945,7 +3017,8 @@ async function restoreSceneDevice(kind,id){
  selectedDevices[key]=(selectedDevices[key]||[]).filter(x=>x.id!==old.id);
 }
 async function addVideoDevice(id){
- if(!id||cameraIds().includes(id))return;
+ if(!id)return;
+ if(cameraIds().includes(id)){cameraFailedAt=0;try{await openCameraInput(id);}catch(e){document.getElementById('video-message').textContent=e.message;}return;}
  await restoreSceneDevice('camera',id);await rememberCamera(id);
  selectedDevices.cameraIds=[...new Set([...cameraIds(),id])];if(!selectedDevices.cameraId)selectedDevices.cameraId=id;
  await saveDeviceSelections();renderMediaDeviceLists();renderLayerCameraDevice(selectedLayer());

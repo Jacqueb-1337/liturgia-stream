@@ -1475,3 +1475,14 @@ button.morph-select[hidden]{display:none!important}
 #source-effects-rack{min-width:0;display:grid;gap:10px;margin-block:12px}#source-effects-rack .fx-grid{grid-template-columns:repeat(auto-fill,minmax(78px,1fr));max-height:240px;overflow:auto}#source-effects-rack .fx-tile{min-width:0}#source-effects-rack .fx-editor{min-width:0}#source-effects-rack .video-fx-preview{width:100%;max-height:200px;object-fit:contain;background:repeating-conic-gradient(#34383c 0% 25%,#22262a 0% 50%) 0 0/16px 16px}.perspective-drag{cursor:grab;touch-action:none}.perspective-drag:active{cursor:grabbing}#source-effects-rack .video-framing-fields{grid-template-columns:1fr}#source-effects-rack .fx-field{min-width:0}#source-effects-rack .video-framing-options{gap:4px}
 
 .source-layout-details{margin-block:8px}.source-layout-details summary{cursor:pointer;font-size:13px;color:var(--muted);padding:6px 0}.source-layout-details .transform-fields{margin-top:8px}
+
+/* Each section owns its sticky header, so the following section pushes it away. */
+#page-scenes .editor-panel #scene-sources-section,
+#page-scenes .editor-panel #scene-audio-section,
+#page-scenes .editor-panel #layer-properties{min-width:0;position:relative;overflow:visible}
+#page-scenes .editor-panel #scene-audio-section{margin-top:14px}
+#page-scenes .editor-panel #scene-sources-section>.dock-heading,
+#page-scenes .editor-panel #scene-audio-section>.dock-heading,
+#page-scenes .editor-panel #layer-properties>.properties-heading,
+#page-scenes .editor-panel #scene-transition-settings>summary{position:sticky;top:0;z-index:4;background:var(--surface);padding-block:7px;margin-top:0}
+#page-scenes #scene-audio-list .layer-select{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

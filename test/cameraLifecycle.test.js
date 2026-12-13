@@ -1,0 +1,8 @@
+const {live,acquire,timeout}=require('../cameraLifecycle');
+function stream(state='live'){const track={readyState:state,stop:jest.fn()};return {track,getTracks:()=>[track],getVideoTracks:()=>[track]};}
+function err(name){return Object.assign(new Error(name),{name});}
+test('newly attached camera can recover from driver initialization errors',async()=>{const s=stream(),open=jest.fn().mockRejectedValueOnce(err('NotReadableError')).mockRejectedValueOnce(err('NotFoundError')).mockResolvedValueOnce(s);expect(await acquire(open,()=>true,{delays:[0,1,1],wait:async()=>{}})).toBe(s);expect(open).toHaveBeenCalledTimes(3);});
+test('ended capture is not reused',async()=>{const dead=stream('ended'),fresh=stream();expect(live(dead)).toBe(false);expect(await acquire(jest.fn().mockResolvedValueOnce(dead).mockResolvedValueOnce(fresh),()=>true,{delays:[0,0]})).toBe(fresh);expect(dead.track.stop).toHaveBeenCalled();});
+test('a removed device cannot finish a late activation',async()=>{const s=stream();let valid=true;await expect(acquire(async()=>{valid=false;return s;},()=>valid,{delays:[0]})).rejects.toThrow();expect(s.track.stop).toHaveBeenCalled();});
+test('permission denial does not retry',async()=>{const open=jest.fn().mockRejectedValue(err('NotAllowedError'));await expect(acquire(open,()=>true)).rejects.toThrow('NotAllowedError');expect(open).toHaveBeenCalledTimes(1);});
+test('timed out opening releases late arriving media',async()=>{let resolve;const s=stream();const p=timeout(new Promise(r=>resolve=r),10,v=>v.track.stop());await expect(p).rejects.toMatchObject({name:'TimeoutError'});resolve(s);await Promise.resolve();expect(s.track.stop).toHaveBeenCalled();});

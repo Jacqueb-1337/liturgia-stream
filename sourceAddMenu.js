@@ -98,7 +98,7 @@ window.createSourceAddMenu=(anchor,pick,config={})=>{
   if(menu.contains(document.activeElement))anchor.focus({preventScroll:true});captureRestingStyle();
   if(immediate){job?.cancel();finish(false,++epoch);}else animate(false,start);
  }
- function choose(b){if(!b||b.disabled||!['opening','open'].includes(phase))return;selection=b.dataset.sourceType;if(selectLike){const value=selection;selection=null;pick(value);}hide();}
+ function choose(b){if(!b||b.disabled||!['opening','open'].includes(phase))return;const value=b.dataset.sourceType;if(config.keepOpen?.(value)){b.disabled=true;Promise.resolve().then(()=>pick(value)).catch(e=>console.error('Menu action failed',e)).finally(()=>{if(b.isConnected)b.disabled=false;});return;}selection=value;if(selectLike){const value=selection;selection=null;pick(value);}hide();}
  const hit=e=>document.elementFromPoint(e.clientX,e.clientY)?.closest('#'+id+' [role=menuitem]');
  function highlight(b){for(const item of buttons)item.classList.toggle('source-pressed',item===b);}
  listen(anchor,'pointerdown',e=>{if(config.manual||anchor.disabled||e.button!==0||phase!=='closed')return;touchOpening=selectLike&&e.pointerType==='touch';if(touchOpening)return;press={id:e.pointerId,x:e.clientX,y:e.clientY,dragged:false,carried:true};show();});

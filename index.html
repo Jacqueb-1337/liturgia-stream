@@ -124,7 +124,11 @@
               <div class="source-add-anchor"><span>Add source</span><button id="add-layer" class="source-add-trigger" type="button" title="Add source" aria-label="Add source" aria-haspopup="menu" aria-expanded="false" aria-controls="source-add-menu"><i class="fa-solid fa-plus" aria-hidden="true"></i></button></div>
 
               </div>
-              <div id="scene-audio-section" style="margin-top:14px"><div class="dock-heading"><span>AUDIO SOURCES</span><button class="dock-add" id="scene-audio-add" title="Add audio source" aria-label="Add audio source"><i class="fa-solid fa-plus"></i></button></div><div id="scene-audio-list" class="layer-list"></div><div id="scene-audio-choices" class="layer-list" hidden></div><button id="scene-audio-inherit" class="button secondary" type="button">Use all mixer inputs</button></div>
+              <div id="scene-audio-section">
+                <div class="dock-heading"><span>AUDIO SOURCES</span><button class="dock-add" id="edit-audio-sources" type="button" title="Edit audio sources" aria-label="Edit audio sources" aria-pressed="false"><i class="fa-solid fa-pen"></i></button></div>
+                <div id="scene-audio-list" class="layer-list"></div>
+                <div class="source-add-anchor"><span>Add audio source</span><button id="scene-audio-add" class="source-add-trigger" type="button" title="Add audio source" aria-label="Add audio source" aria-haspopup="menu" aria-expanded="false" aria-controls="scene-audio-add-menu"><i class="fa-solid fa-plus" aria-hidden="true"></i></button></div>
+              </div>
               <div id="layer-properties" hidden>
                 <div class="properties-heading">SOURCE PROPERTIES</div>
                 <div id="layer-widget-settings" hidden></div><div id="layer-camera-settings" hidden><label for="layer-camera-device">Camera device</label><select id="layer-camera-device"></select></div><label for="layer-name">Name</label><input id="layer-name" maxlength="48">
@@ -155,6 +159,13 @@
 
                 <div id="worship-style-editor" class="worship-style-editor" hidden></div>
               </div>
+              <details id="scene-transition-settings" class="source-layout-details"><summary>Scene transitions</summary>
+                <label for="scene-entry-animation">Entry animation</label><select id="scene-entry-animation" aria-label="Scene entry animation"></select>
+                <label for="scene-entry-duration">Entry duration (ms)</label><input id="scene-entry-duration" type="number" min="100" max="3000" step="50">
+                <label for="scene-exit-animation">Exit animation</label><select id="scene-exit-animation" aria-label="Scene exit animation"></select>
+                <label for="scene-exit-duration">Exit duration (ms)</label><input id="scene-exit-duration" type="number" min="100" max="3000" step="50">
+              </details>
+
             </div>
           </div>
         </div>
@@ -302,6 +313,6 @@
   <div id="program-receivers" aria-hidden="true"></div>
   <script src="snapLayout.js"></script>
   <script src="sourceStyleEditor.js"></script>
-  <script src="node_modules/animejs/dist/bundles/anime.umd.min.js"></script><script src="operatorMotion.js"></script><script src="diagnosticHealth.js"></script><script src="audioPluginBridge.js"></script><script src="audioEffects.js"></script><script src="noiseReduction.js"></script><script src="effectChain.js"></script><script src="sourcePopupMath.js"></script><script src="sourceAddMenu.js"></script><script src="sceneInterfaceMotion.js"></script><script src="programPip.js"></script><script src="programReveal.js"></script><script src="wirelessAudioSlots.js"></script><script src="audioMonitor.js"></script><script src="cameraIdentity.js"></script><script src="videoEffects.js"></script><script src="videoFrameEffects.js"></script><script src="deviceRegistry.js"></script><script src="sceneAudio.js"></script><script src="widgetConfig.js"></script><script src="renderer.js"></script><script src="eqVisual.js"></script><script src="eqAudition.js"></script><script src="effectRackUi.js"></script><script src="wirelessCameraUi.js"></script><script src="videoEffectRackUi.js"></script><script src="deviceCards.js"></script><script src="streamBenchmarkPlan.js"></script><script src="streamBenchmarkUi.js"></script>
+  <script src="node_modules/animejs/dist/bundles/anime.umd.min.js"></script><script src="operatorMotion.js"></script><script src="diagnosticHealth.js"></script><script src="audioPluginBridge.js"></script><script src="audioEffects.js"></script><script src="noiseReduction.js"></script><script src="effectChain.js"></script><script src="sourcePopupMath.js"></script><script src="sourceAddMenu.js"></script><script src="sceneInterfaceMotion.js"></script><script src="programPip.js"></script><script src="programReveal.js"></script><script src="sceneTransitions.js"></script><script src="wirelessAudioSlots.js"></script><script src="audioMonitor.js"></script><script src="cameraIdentity.js"></script><script src="cameraLifecycle.js"></script><script src="videoEffects.js"></script><script src="videoFrameEffects.js"></script><script src="deviceRegistry.js"></script><script src="sceneAudio.js"></script><script src="widgetConfig.js"></script><script src="renderer.js"></script><script src="eqVisual.js"></script><script src="eqAudition.js"></script><script src="effectRackUi.js"></script><script src="wirelessCameraUi.js"></script><script src="videoEffectRackUi.js"></script><script src="deviceCards.js"></script><script src="streamBenchmarkPlan.js"></script><script src="streamBenchmarkUi.js"></script>
 <script src="morphSelect.js"></script></body>
 </html>

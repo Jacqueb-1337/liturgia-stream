@@ -59,3 +59,5 @@ if (!secondsParam) {
   updateView();
   setInterval(updateView, 100);
 }
+
+const fontParam=new URLSearchParams(location.search).get('font');if(fontParam){const families={Sans:'Arial, sans-serif',Monospace:'monospace',Serif:'serif'};const font=families[fontParam]||(['Arial','Segoe UI','Roboto','Georgia','Times New Roman','Verdana','Tahoma','Courier New'].includes(fontParam)?JSON.stringify(fontParam)+', sans-serif':'sans-serif');const style=document.createElement('style');style.textContent='body,body *{font-family:'+font+' !important}';document.head.append(style);}

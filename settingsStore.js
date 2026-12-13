@@ -283,6 +283,7 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
           name: String(scene.name || `Scene ${index + 1}`).trim().slice(0, 48),
           cameraVisible: scene.cameraVisible === true,
           programVisible: scene.programVisible === true,
+          transition:require('./sceneTransitions').normalize(scene.transition),
           ...(Array.isArray(scene.audioSources)?{audioSources:require('./sceneAudio').normalize(scene.audioSources)}:{})
         };
         if (scene.custom !== true) return common;
