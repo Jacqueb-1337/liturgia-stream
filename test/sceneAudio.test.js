@@ -1,0 +1,6 @@
+const a=require('../sceneAudio');
+const inputs=[{id:'mic',muted:false},{id:'music',muted:true}];
+test('legacy scenes inherit all mixer inputs, including new devices',()=>{expect(a.allowed({},'new')).toBe(true);expect(a.sources({},inputs)).toEqual([{id:'mic',muted:false},{id:'music',muted:false}]);});
+test('empty custom routing is silent and scene mute is independent of global mute',()=>{expect(a.allowed({audioSources:[]},'mic')).toBe(false);const scene={audioSources:a.edit({},inputs,'mic','mute')};expect(a.allowed(scene,'mic')).toBe(false);expect(a.allowed(scene,'music')).toBe(true);expect(inputs[0].muted).toBe(false);});
+test('edits do not mutate the live snapshot or other scenes',()=>{const scene={audioSources:[{id:'mic',muted:false}]},live=structuredClone(scene);scene.audioSources=a.edit(scene,inputs,'mic','mute');expect(a.allowed(live,'mic')).toBe(true);expect(a.allowed(scene,'mic')).toBe(false);scene.audioSources=a.edit(scene,inputs,'music','add');expect(a.allowed(scene,'music')).toBe(true);scene.audioSources=a.edit(scene,inputs,'music','remove');expect(a.allowed(scene,'music')).toBe(false);});
+test('device identity migration preserves per-scene mute',()=>{expect(a.remap([{id:'old',muted:true}],{old:'new'})).toEqual([{id:'new',muted:true}]);});

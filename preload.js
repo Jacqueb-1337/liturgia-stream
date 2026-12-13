@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('liturgiaStream', {
+  syncWidgets:requests=>ipcRenderer.send('widget:sync',requests),ackWidget:id=>ipcRenderer.send('widget:ack',id),onWidgetFrame:cb=>ipcRenderer.on('widget:frame',(_e,frame)=>cb(frame)),
   onDockRequest:cb=>ipcRenderer.on('stream:dock:request',(_e,m)=>cb(m)),dockResult:m=>ipcRenderer.send('stream:dock:result',m),
   wirelessStatus:()=>ipcRenderer.invoke('wireless:status'),
   wirelessStart:()=>ipcRenderer.invoke('wireless:start'),

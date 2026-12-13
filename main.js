@@ -24,6 +24,9 @@ const {createDiscovery,selectAddress}=require('./worshipDiscovery');
 let discovery=null;
 const discovered = new Map();
 const publicInstances = () => [...discovered.values()].map(({ styleToken, ...instance }) => instance);
+const widgetCapture=require('./widgetCapture').createWidgetCapture({getInstance:key=>discovered.get(key),send:frame=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('widget:frame',frame);}});
+ipcMain.on('widget:sync',(event,requests)=>{if(event.sender===mainWindow?.webContents)widgetCapture.sync(requests);});
+ipcMain.on('widget:ack',(event,id)=>{if(event.sender===mainWindow?.webContents)widgetCapture.ack(id);});
 let settingsStore = null;
 let encoderProbe = null;
 let outputManager = null;
@@ -173,7 +176,7 @@ function createWindow() {
   mainWindow.webContents.on('will-navigate',(e,url)=>{e.preventDefault();if(safeWebUrl(url))openWebWindow(url,{parent:mainWindow});});
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
   mainWindow.on('closed', () => {
-    wirelessServer?.stop();
+    widgetCapture.stop(); wirelessServer?.stop();
     void benchmarkSession?.finish();
     mainWindow = null;
     if (process.platform !== 'darwin') app.quit();

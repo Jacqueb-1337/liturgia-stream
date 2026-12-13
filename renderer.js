@@ -92,7 +92,7 @@ function markSceneChanged() {
 function applySceneChangesLive(scene=currentScene()) {
  if(!scene)return;if(outputActive&&liveSceneSnapshot&&liveSceneSnapshot.id!==scene.id)beginProgramTransition();confirmedSceneId=scene.id;
  liveSceneSnapshot=cloneSceneForLive(scene);
- sceneChangesPending=false;previewArmedAt=0;refreshSceneIndicators();updateProgramReceivers();applyScene();
+ sceneChangesPending=false;previewArmedAt=0;refreshSceneIndicators();updateProgramReceivers();updateMixGains();applyScene();
 }
 
 let selectedDevices = { cameraId: '', microphoneId: '' };
@@ -144,9 +144,19 @@ function receiverLayers(){
   const scene=currentScene(),program=programScene(),warm=outputActive&&scene?.id!==program?.id?cloneSceneForLive(scene):null;
   return [program,programTransition?.oldScene,scene,warm]
     .filter(item => item?.custom)
-    .flatMap(item => item.layers.filter(layer => ['program','widgets'].includes(layer.type) && layer.visible));
+    .flatMap(item => item.layers.filter(layer => layer.type==='program' && layer.visible));
 }
+const widgetFrames=new Map(),widgetRequests=new Map();
+function syncWidgetReceivers(){
+ const size=logicalSize(),candidates=[programScene(),programTransition?.oldScene,currentScene()].filter(s=>s?.custom).flatMap(s=>s.layers.filter(l=>l.type==='widgets'&&l.visible));
+ const requested=[...new Map(candidates.reverse().map(l=>[l.id,l])).values()].map(l=>({id:l.id,key:selectedInstanceKey,width:size.width,height:size.height,widget:window.widgetConfig.normalize(l.widget)}));
+ const keep=new Set(requested.map(r=>r.id));for(const [id,f] of widgetFrames)if(!keep.has(id)){f.close();widgetFrames.delete(id);}
+ widgetRequests.clear();for(const r of requested)widgetRequests.set(r.id,r);
+ window.liturgiaStream.syncWidgets(requested);
+}
+window.liturgiaStream.onWidgetFrame(async data=>{try{if(!widgetRequests.has(data.id))return;const frame=await createImageBitmap(new Blob([data.png],{type:'image/png'}));if(!widgetRequests.has(data.id)){frame.close();return;}widgetFrames.get(data.id)?.close();widgetFrames.set(data.id,frame);applyScene();}finally{window.liturgiaStream.ackWidget(data.id);}});
 function updateProgramReceivers() {
+  syncWidgetReceivers();
   const instance=instancesByKey.get(selectedInstanceKey);
   const candidates=instance?.url?receiverLayers():[];
   const requested=[...new Map(candidates.slice().reverse().map(layer=>[layer.id,layer])).values()];
@@ -214,7 +224,7 @@ function applyScene() {
        (layer.offlineMode==='placeholder' && layer.offlineText)))
     : !!programFrame);
   const hasCamera=scene.custom?scene.layers.some(l=>l.visible&&l.type==='camera'&&(cameraForLayer(l)||window.wirelessCameras?.find(l.deviceId||selectedDevices.cameraId||cameraIds()[0]))):sceneHasSource(scene,'camera')&&!!cameraStream;void syncSceneCameras(scene);
-  const hasOther = scene.custom && scene.layers.some((layer) => layer.visible && (layer.type === 'text' || layer.type === 'widgets' && !!programReceivers.get(layer.id)?.frame || (layer.type === 'image' && imageCache.get(layer.imagePath)?.complete)));
+  const hasOther = scene.custom && scene.layers.some((layer) => layer.visible && (layer.type === 'text' || layer.type === 'widgets' && !!widgetFrames.get(layer.id) || (layer.type === 'image' && imageCache.get(layer.imagePath)?.complete)));
   preview.hidden = !programTransition && !hasProgram && !hasCamera && !hasOther;
   sceneCameraPreview.hidden = true;
   previewEmpty.hidden = !!programTransition || hasProgram || hasCamera || hasOther;
@@ -263,16 +273,30 @@ function sourceFxInput(layer){
   const w=Math.max(1,Math.min(1920,Math.round(layer.width))),h=Math.max(1,Math.min(1080,Math.round(layer.height)));if(c.width!==w||c.height!==h){c.width=w;c.height=h;}
   const ctx=c.getContext('2d');ctx.clearRect(0,0,w,h);ctx.save();ctx.scale(w/layer.width,h/layer.height);ctx.fillStyle=layer.color;ctx.font='600 '+layer.fontSize+'px "Segoe UI", sans-serif';ctx.textBaseline='top';layer.text.split('\n').forEach((line,i)=>ctx.fillText(line,12-layer.panX*5,12-layer.panY*5+i*layer.fontSize*1.2));ctx.restore();return c;
  }
- const incoming=(layer.type==='program'||layer.type==='widgets')&&programSocket?.readyState===WebSocket.OPEN?programReceivers.get(layer.id)?.frame:null;
+ const incoming=layer.type==='widgets'?(layer.widget?.mode==='independent'||programSocket?.readyState===WebSocket.OPEN?widgetFrames.get(layer.id):null):layer.type==='program'&&programSocket?.readyState===WebSocket.OPEN?programReceivers.get(layer.id)?.frame:null;
  if(layer.type==='program'&&incoming)rememberProgramFrame(layer,incoming);
  if(layer.type==='camera'){const id=layer.deviceId||selectedDevices.cameraId||cameraIds()[0],source=cameraForLayer(layer);return source?processedCamera(source,id,true):null;}
  const source=incoming||(layer.type==='program'&&layer.offlineMode==='preserve'?offlineProgramImages.get(layer.id):null)||(layer.type==='image'?imageCache.get(layer.imagePath):null);
  return source&&(layer.type!=='image'||source.complete)?source:null;
 }
+const widgetVisibility=new Map();
+function widgetMotion(layer,now=performance.now()){
+ const w=window.widgetConfig.normalize(layer.widget);
+ if(w.mode!=='independent'){widgetVisibility.delete(layer.id);return {alpha:1,y:0,scale:1};}
+ const shown=w.shown;let state=widgetVisibility.get(layer.id);
+ if(!state){state={shown,from:shown?1:0,to:shown?1:0,at:now,animation:shown?w.entry:w.exit};widgetVisibility.set(layer.id,state);}
+ const value=()=>state.animation==='none'?state.to:state.from+(state.to-state.from)*Math.min(1,Math.max(0,(now-state.at)/260));
+ if(state.shown!==shown){state={shown,from:value(),to:shown?1:0,at:now,animation:shown?w.entry:w.exit};widgetVisibility.set(layer.id,state);}
+ const p=value(),a=state.animation;
+ return {alpha:p,y:a==='slide-up'?-(1-p)*layer.height*.12:a==='slide-down'?(1-p)*layer.height*.12:0,scale:a==='scale'?.9+.1*p:1};
+}
 function drawCustomLayer(ctx, layer) {
   if (!layer.visible) return;
   ctx.save();
-  ctx.globalAlpha = layer.opacity;
+  const motion=layer.type==='widgets'?widgetMotion(layer):{alpha:1,y:0,scale:1};
+  ctx.globalAlpha = layer.opacity*motion.alpha;
+  if(motion.alpha<=0){ctx.restore();return;}
+  if(motion.y||motion.scale!==1){ctx.translate(layer.x+layer.width/2,layer.y+layer.height/2+motion.y);ctx.scale(motion.scale,motion.scale);ctx.translate(-layer.x-layer.width/2,-layer.y-layer.height/2);}
   ctx.filter = `brightness(${layer.brightness ?? 100}%) contrast(${layer.contrast ?? 100}%) saturate(${layer.saturation ?? 100}%) hue-rotate(${layer.hue ?? 0}deg)`;
   ctx.beginPath();
   ctx.rect(layer.x, layer.y, layer.width, layer.height);
@@ -295,7 +319,7 @@ function drawCustomLayer(ctx, layer) {
     const lines = layer.text.split('\n');
     lines.forEach((line, index) => ctx.fillText(line, layer.x + 12 - layer.panX * 5, layer.y + 12 - layer.panY * 5 + index * layer.fontSize * 1.2));
   } else {
-    const incoming=(layer.type === 'program' || layer.type === 'widgets') && programSocket?.readyState===WebSocket.OPEN
+    const incoming=layer.type==='widgets'?(layer.widget?.mode==='independent'||programSocket?.readyState===WebSocket.OPEN?widgetFrames.get(layer.id):null):layer.type === 'program' && programSocket?.readyState===WebSocket.OPEN
       ? programReceivers.get(layer.id)?.frame : null;
     if (layer.type === 'program' && incoming) rememberProgramFrame(layer,incoming);
     let source = incoming || (layer.type==='program' && layer.offlineMode==='preserve' ? offlineProgramImages.get(layer.id) : null) || (layer.type === 'camera' ?
@@ -326,7 +350,7 @@ function drawCustomLayer(ctx, layer) {
 function beginProgramTransition(){
  if(!liveProgramCanvas||!liveProgramCanvas.width)return;const previous=document.createElement('canvas');previous.width=liveProgramCanvas.width;previous.height=liveProgramCanvas.height;previous.getContext('2d').drawImage(liveProgramCanvas,0,0);const now=performance.now();programTransition={previous,oldScene:programTransition?null:liveSceneSnapshot,start:null,deadline:now+1000};
 }
-function transitionProgress(t,scene){const now=performance.now();if(t.start===null){const missing=scene?.custom&&programSocket?.readyState===WebSocket.OPEN&&scene.layers.some(l=>l.visible&&['program','widgets'].includes(l.type)&&!programReceivers.get(l.id)?.frame);if(missing&&now<t.deadline)return 0;t.start=now;}return window.programReveal.progress((now-t.start)/1000);}
+function transitionProgress(t,scene){const now=performance.now();if(t.start===null){const missing=scene?.custom&&programSocket?.readyState===WebSocket.OPEN&&scene.layers.some(l=>l.visible&&(l.type==='program'&&!programReceivers.get(l.id)?.frame||l.type==='widgets'&&!widgetFrames.get(l.id)));if(missing&&now<t.deadline)return 0;t.start=now;}return window.programReveal.progress((now-t.start)/1000);}
 function paintScene(ctx,scene){
  const r=logicalSize(ctx===liveProgramContext?ctx.canvas:sceneFormat);
  ctx.save();ctx.setTransform(ctx.canvas.width/r.width,0,0,ctx.canvas.height/r.height,0,0);
@@ -453,7 +477,19 @@ function renderScenes() {
   if(focusedScene){const button=[...sceneList.children].find(b=>b.dataset.sceneId===focusedScene);button?.focus({preventScroll:true});}
 }
 
+async function takeSceneImmediately(sceneId){
+ const scene=scenes.find(s=>s.id===sceneId);if(!scene)return;
+ window.sceneInterfaceMotion?.cancel();
+ activeSceneId=sceneId;selectedLayerId='';applySceneChangesLive(scene);renderScenes();
+ sceneMessage.textContent=(outputActive?'Live: ':'Program: ')+scene.name;
+ if(outputActive)streamStatusDetail.textContent='Live program switched to '+scene.name+'.';
+ await persistScenes(true);
+}
+let lastSceneClick=null;
 async function selectScene(sceneId,event) {
+ const now=performance.now(),rapid=event?.detail>0&&lastSceneClick?.id===sceneId&&now-lastSceneClick.at<=500;
+ lastSceneClick=event?.detail>0?{id:sceneId,at:now}:null;
+ if(event?.detail>=2||rapid){lastSceneClick=null;await takeSceneImmediately(sceneId);return;}
  const selected=scenes.find(scene=>scene.id===sceneId);if(!selected)return;
  if(sceneId===activeSceneId){
   if(window.sceneInterfaceMotion?.isExiting()){window.sceneInterfaceMotion.cancel();return;}
@@ -804,13 +840,58 @@ window.addEventListener('message', async event=>{
 });
 programProfilePollingTimer=window.setInterval(()=>{void refreshProgramDisplayProfiles()},4000);
 
+function applySceneAudioEdit(scene,rows){
+ if(rows===null)delete scene.audioSources;else scene.audioSources=rows;
+ if(liveSceneSnapshot?.id===scene.id){if(rows===null)delete liveSceneSnapshot.audioSources;else liveSceneSnapshot.audioSources=structuredClone(rows);}
+ if(programScene()?.id===scene.id)updateMixGains();
+ void persistScenes(true);renderSceneAudioSources(scene);
+}
+function renderSceneAudioSources(scene=currentScene()){
+ const list=document.getElementById('scene-audio-list'),choices=document.getElementById('scene-audio-choices'),reset=document.getElementById('scene-audio-inherit'),add=document.getElementById('scene-audio-add');
+ if(!list||!scene)return;
+ const inputs=audioInputs(),rows=window.sceneAudio.sources(scene,inputs);
+ list.replaceChildren();choices.replaceChildren();choices.hidden=true;
+ const button=(label,click)=>{const b=document.createElement('button');b.type='button';b.className='button secondary';b.textContent=label;b.onclick=click;return b;};
+ const edit=(id,action)=>applySceneAudioEdit(scene,window.sceneAudio.edit(scene,inputs,id,action));
+ for(const r of rows){
+ const row=document.createElement('div');row.className='layer-row';
+ const name=document.createElement('span');name.className='layer-select';name.textContent=inputs.find(i=>i.id===r.id)?.label||((selectedDevices.removedAudioIdentities||[]).find(i=>i.id===r.id)?.label||'Audio source')+' (not added)';
+ row.append(name,button(r.muted?'Unmute':'Mute',()=>edit(r.id,'mute')),button('Remove',()=>edit(r.id,'remove')));list.append(row);
+ }
+ for(const i of inputs.filter(i=>!rows.some(r=>r.id===i.id)))choices.append(button(i.label||'Audio input',()=>edit(i.id,'add')));
+ add.disabled=!choices.childElementCount;add.onclick=()=>{choices.hidden=!choices.hidden;};
+ reset.hidden=!Array.isArray(scene.audioSources);reset.onclick=()=>applySceneAudioEdit(scene,null);
+}
+function updateWidget(layer,patch,visibility=false){
+ const old=window.widgetConfig.normalize(layer.widget);layer.widget=window.widgetConfig.normalize({...old,...patch});
+ if(visibility&&outputActive&&liveSceneSnapshot?.id===currentScene()?.id){const live=liveSceneSnapshot.layers.find(l=>l.id==='live-'+layer.id);if(live)live.widget={...window.widgetConfig.normalize(live.widget),shown:layer.widget.shown};}
+ updateProgramReceivers();applyScene();void persistScenes(true);
+}
+function renderWidgetEditor(layer){
+ const panel=document.getElementById('layer-widget-settings');panel.hidden=layer?.type!=='widgets';panel.replaceChildren();if(panel.hidden)return;
+ const w=window.widgetConfig.normalize(layer.widget);
+ const label=(name)=>{const el=document.createElement('label');el.textContent=name;panel.append(el);return el;};
+ const choice=(name,value,options,change)=>{const row=document.createElement('div');row.className='editor-fields';label(name);for(const [v,title] of options){const b=document.createElement('button');b.type='button';b.className='button '+(value===v?'primary':'secondary');b.textContent=title;b.setAttribute('aria-pressed',String(value===v));b.onclick=()=>{change(v);renderWidgetEditor(layer);};row.append(b);}panel.append(row);};
+ choice('Widget source',w.mode,[['follow','Follow Worship'],['independent','Independent']],mode=>updateWidget(layer,{mode}));
+ if(w.mode!=='independent')return;
+ choice('Widget type',w.kind,[['timer','Timer'],['lowerthird','Lower third'],['alert','Alert']],kind=>updateWidget(layer,{kind,params:{},layout:null}));
+ choice('Visibility',String(w.shown),[['true','Show'],['false','Hide']],v=>updateWidget(layer,{shown:v==='true'},true));
+ const opts={animation:['slide','fade','scale'],theme:['default','minimal','modern','broadcast'],position:['bottomleft','topleft','bottomright','topright'],style:['1','2','3','4','5','6','7'],boxAlign:['left','center','right']};
+ for(const [key,value] of Object.entries(w.params)){
+ if(opts[key]){choice(key,value,opts[key].map(x=>[x,x]),v=>updateWidget(layer,{params:{...w.params,[key]:v}}));continue;}
+ const field=label(key),input=document.createElement('input');input.type=/^#[a-f0-9]{6}$/i.test(value)?'color':key==='seconds'?'number':'text';if(key==='seconds')input.min=0;input.value=value;field.append(input);input.onchange=()=>updateWidget(layer,{params:{...window.widgetConfig.normalize(layer.widget).params,[key]:input.value}});
+ }
+ for(const key of ['x','y','w','h']){const field=label(({x:'Left',y:'Top',w:'Width',h:'Height'})[key]+' %'),input=document.createElement('input');input.type='number';input.min=key==='w'||key==='h'?5:0;input.max=100;input.value=Math.round(w.layout[key]*100);field.append(input);input.onchange=()=>updateWidget(layer,{layout:{...window.widgetConfig.normalize(layer.widget).layout,[key]:Number(input.value)/100}});}
+ for(const key of ['entry','exit'])choice(key+' animation',w[key],window.widgetConfig.animations.map(x=>[x,x]),v=>updateWidget(layer,{[key]:v}));
+ if(w.kind==='timer'){const b=document.createElement('button');b.className='button secondary';b.textContent='Restart timer';b.onclick=()=>updateWidget(layer,{revision:window.widgetConfig.normalize(layer.widget).revision+1});panel.append(b);}
+}
 function renderCustomEditor() {
   const scene = currentScene();
   customEditor.hidden = !scene?.custom; document.getElementById("reset-builtin-scene").hidden=!isBuiltinScene(scene); document.getElementById("remove-custom-scene").hidden=isBuiltinScene(scene);
   if (!scene?.custom) {window.sourceEffectRackUi?.close();return;}
   document.getElementById('custom-scene-name').value = scene.name;
   if (!scene.layers.some((layer) => layer.id === selectedLayerId)) selectedLayerId = scene.layers.at(-1)?.id || '';
-  layerList.replaceChildren();
+  layerList.replaceChildren();renderSceneAudioSources(scene);
   for (let index = scene.layers.length - 1; index >= 0; index--) {
     const layer = scene.layers[index];
     if (layer.type === 'image') loadLayerImage(layer.imagePath);
@@ -880,7 +961,7 @@ function renderCustomEditor() {
     row.append(actions,trash);layerList.append(row);
   }
   const layer = selectedLayer();
-  layerProperties.hidden = !layer;
+  layerProperties.hidden = !layer;renderWidgetEditor(layer);
   customEditor.classList.add('program-source-selected');
   worshipStyleController.setLayer(null);
   if (layer) {
@@ -1335,6 +1416,7 @@ async function refreshAudioDevices() {
   selectedDevices.audioInputs=inputs.records;selectedDevices.audioOutputs=sinks.records;
   selectedDevices.microphoneId=inputs.remap[selectedDevices.microphoneId]||selectedDevices.microphoneId;
   for(const id of Object.keys(inputs.remap)){detachAudioInput(id);mixRetryAt.delete(id);}
+  if(Object.keys(inputs.remap).length){for(const scene of [...scenes,...(liveSceneSnapshot?[liveSceneSnapshot]:[])])if(Array.isArray(scene.audioSources))scene.audioSources=window.sceneAudio.remap(scene.audioSources,inputs.remap);await persistScenes(true);updateMixGains();}
   if(before!==JSON.stringify([selectedDevices.microphoneId,audioInputs(),audioOutputs()]))await saveDeviceSelections();
   renderMonitorOutputs(outputs);
   const select = document.getElementById('audio-device');
@@ -1590,7 +1672,7 @@ async function loadStreamConfig() {
     selectedDevices = config.devices || selectedDevices;reconcileWirelessAudioSlots();renderMediaDeviceLists();renderMonitorOutputs();
     void window.wirelessCameras?.initialize();
     const output=config.output||{};setCanvasFormat(output);
-    scenes=Array.isArray(config.scenes)?config.scenes.map(s=>isBuiltinScene(s)&&!s.custom?defaultEditableScene(s.id):s):[];for(const s of scenes)for(const l of s.layers||[])l.videoEffects=window.streamVideoEffects.normalizeChain(l.videoEffects);
+    scenes=Array.isArray(config.scenes)?config.scenes.map(s=>isBuiltinScene(s)&&!s.custom?{...defaultEditableScene(s.id),...(Array.isArray(s.audioSources)?{audioSources:s.audioSources}:{})}:s):[];for(const s of scenes)for(const l of s.layers||[])l.videoEffects=window.streamVideoEffects.normalizeChain(l.videoEffects);
     document.getElementById("restream-auto-restore").checked=config.restreamAutoRestore===true;
     activeSceneId=config.activeSceneId||'camera-program';confirmedSceneId=activeSceneId;renderScenes();
     const preset = Object.entries(presetOutput).find(([, value]) =>
@@ -2748,7 +2830,7 @@ function setCanvasFormat(format){const previous=sceneFormat&&logicalSize(sceneFo
  for(const c of [preview,editorCanvas]){c.width=size.width;c.height=size.height;}
  document.documentElement.style.setProperty('--stream-aspect',sceneFormat.width+'/'+sceneFormat.height);
  const label=document.getElementById('scene-canvas-dimensions');if(label)label.textContent=sceneFormat.width+' x '+sceneFormat.height+' | Drag to move | corner to resize';
- fitEditorCanvas();fitLiveCanvas();
+ fitEditorCanvas();fitLiveCanvas();updateProgramReceivers();
 }
 document.getElementById('output-preset').addEventListener('change',e=>{const p=presetOutput[e.target.value];if(p)syncFormatFields(p);});
 for(const id of ['canvas-width','canvas-height','canvas-fps'])document.getElementById(id).addEventListener('input',()=>document.getElementById('output-preset').value='custom');
@@ -2771,7 +2853,7 @@ function matchedSourceFormat(source,fps){
 }
 document.getElementById('match-source-format').onclick=()=>{
  const layer=selectedLayer();
- const source=layer?.type==='camera'?cameraForLayer(layer):layer?.type==='image'?imageCache.get(layer.imagePath):['program','widgets'].includes(layer?.type)?programReceivers.get(layer.id)?.frame:null;
+ const source=layer?.type==='camera'?cameraForLayer(layer):layer?.type==='image'?imageCache.get(layer.imagePath):layer?.type==='widgets'?widgetFrames.get(layer.id):layer?.type==='program'?programReceivers.get(layer.id)?.frame:null;
  const format=matchedSourceFormat(source,Number(document.getElementById('canvas-fps').value)||30);
  if(!format){destinationStatus.textContent='Select an available video or image source with supported dimensions in Scenes first.';return;}
  syncFormatFields(format);document.getElementById('output-preset').value='custom';destinationStatus.textContent='Source dimensions selected. Save quality to apply.';
@@ -2781,12 +2863,13 @@ var cameraCaptures;
 function cameraIds(){return [...new Set([selectedDevices.cameraId,...(selectedDevices.cameraIds||[])].filter(Boolean))];}
 function cameraForLayer(layer){
  const id=layer.deviceId||selectedDevices.cameraId||cameraIds()[0];
+ if(!cameraIds().includes(id))return null;
  if(window.wirelessCameras?.is(id))return window.wirelessCameras.video(id);
  const v=cameraCaptures?.get(id)?.video;
  return v?.readyState>=2?v:(!layer.deviceId||layer.deviceId===selectedDevices.cameraId)&&cameraStream&&sceneCameraPreview.readyState>=2?sceneCameraPreview:null;
 }
 async function openCameraInput(id){
- if(!id)throw Error('Choose a camera device first.');
+ if(!id||!cameraIds().includes(id))throw Error('Camera is not registered in Video Devices.');
  if(window.wirelessCameras?.is(id))return {stream:window.wirelessCameras.video(id)?.srcObject||null};
  cameraCaptures ||= new Map();
  const old=cameraCaptures.get(id);if(old)return old.promise;
@@ -2794,6 +2877,7 @@ async function openCameraInput(id){
  entry.promise=(async()=>{
  const t=cameraStream?.getVideoTracks()[0];
  entry.stream=t?.getSettings().deviceId===id&&t.readyState==='live'?cameraStream:await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:id}},audio:false});
+ if(!cameraIds().includes(id)){entry.stream.getTracks().forEach(t=>t.stop());throw Error('Camera was removed');}
  const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=entry.stream;entry.video=v;await v.play();
  if(id===selectedDevices.cameraId){cameraStream=entry.stream;sceneCameraPreview.srcObject=entry.stream;const p=document.getElementById('camera-preview');p.srcObject=entry.stream;p.hidden=false;}
  applyScene();return entry;
@@ -2805,19 +2889,19 @@ async function syncSceneCameras(scene,strict=false){
  if(!sceneHasSource(scene,'camera'))return;
  const ids=scene.custom?scene.layers.filter(l=>l.visible&&l.type==='camera').map(l=>l.deviceId||selectedDevices.cameraId||cameraIds()[0]):[selectedDevices.cameraId];
  if(!strict&&cameraFailedAt&&Date.now()-cameraFailedAt<3000)return;
- try{await Promise.all([...new Set(ids)].filter(id=>strict||id).map(openCameraInput));}catch(e){cameraFailedAt=Date.now();if(strict)throw e;document.getElementById('video-message').textContent=e.message;}
+ try{await Promise.all([...new Set(ids)].filter(id=>cameraIds().includes(id)).map(openCameraInput));}catch(e){cameraFailedAt=Date.now();if(strict)throw e;document.getElementById('video-message').textContent=e.message;}
 }
 function renderLayerCameraDevice(layer){
  const panel=document.getElementById('layer-camera-settings'),select=document.getElementById('layer-camera-device');
  panel.hidden=layer?.type!=='camera';if(panel.hidden)return;
- const items=Array.from(document.getElementById('video-device').options).filter(o=>o.value);
- select.replaceChildren(new Option('Default camera',''),...items.map(o=>new Option(o.text,o.value)));
+ const items=cameraIds().map(id=>({value:id,text:deviceLabel('video-device',id,savedCameraLabel(id))}));
+ select.replaceChildren(new Option('Select registered camera',''),...items.map(o=>new Option(o.text,o.value)));select.options[0].disabled=true;
  if(layer.deviceId&&!items.some(o=>o.value===layer.deviceId))select.add(new Option(savedCameraLabel(layer.deviceId)+' (unavailable)',layer.deviceId));
- select.value=layer.deviceId||'';
+ select.value=layer.deviceId||selectedDevices.cameraId||'';
 }
 document.getElementById('layer-camera-device').onchange=async e=>{
  const l=selectedLayer();if(l?.type!=='camera')return;
- l.deviceId=e.target.value;if(l.deviceId){await rememberCamera(l.deviceId);selectedDevices.cameraIds=[...new Set([...cameraIds(),l.deviceId])];await saveDeviceSelections();}
+ const id=e.target.value;if(id&&!cameraIds().includes(id)){renderLayerCameraDevice(l);return;}l.deviceId=id||selectedDevices.cameraId||'';
  applyScene();persistScenes();renderMediaDeviceLists();
 };
 window.addEventListener('beforeunload',()=>{for(const c of cameraCaptures?.values()||[])c.stream?.getTracks().forEach(t=>t.stop());});
@@ -2831,7 +2915,7 @@ function reconcileWirelessAudioSlots(){
  if(!selectedDevices.audioInputs.some(i=>i.id===selectedDevices.microphoneId))selectedDevices.microphoneId=selectedDevices.audioInputs[0]?.id||'';
 }
 function deviceLabel(select,id,fallback){return Array.from(document.getElementById(select).options).find(o=>o.value===id)?.text||fallback;}
-function renderMediaDeviceLists(){renderMixer();window.deviceCards?.refresh();reconcileOfflineMonitoring();}
+function renderMediaDeviceLists(){renderSceneAudioSources();renderMixer();window.deviceCards?.refresh();reconcileOfflineMonitoring();}
 
 async function rememberCamera(id){
  if(!id||String(id).startsWith('wireless:'))return;
@@ -2842,10 +2926,24 @@ async function rememberCamera(id){
  const item=window.cameraIdentity.record(d);if(!item.label&&old?.label)item.label=old.label;
  selectedDevices.cameraIdentities=[...(selectedDevices.cameraIdentities||[]).filter(x=>x.id!==id),item];
 }
-function savedCameraLabel(id){return (selectedDevices.cameraIdentities||[]).find(x=>x.id===id)?.label||'Saved camera';}
+function savedCameraLabel(id){return [...(selectedDevices.cameraIdentities||[]),...(selectedDevices.removedCameraIdentities||[])].find(x=>x.id===id)?.label||'Saved camera';}
+async function restoreSceneDevice(kind,id){
+ const key=kind==='camera'?'removedCameraIdentities':'removedAudioIdentities';
+ const devices=(await navigator.mediaDevices.enumerateDevices().catch(()=>[])).filter(d=>d.kind===(kind==='camera'?'videoinput':'audioinput'));
+ const d=devices.find(x=>x.deviceId===id);if(!d)return;
+ const old=window.deviceRegistry.restore(selectedDevices[key]||[],d,devices);if(!old)return;
+ if(old.id!==id){
+ for(const scene of [...scenes,...(liveSceneSnapshot?[liveSceneSnapshot]:[])]){
+ if(kind==='camera'){for(const l of scene.layers||[])if(l.type==='camera'&&l.deviceId===old.id)l.deviceId=id;}
+ else if(Array.isArray(scene.audioSources))scene.audioSources=window.sceneAudio.remap(scene.audioSources,{[old.id]:id});
+ }
+ await persistScenes(true);
+ }
+ selectedDevices[key]=(selectedDevices[key]||[]).filter(x=>x.id!==old.id);
+}
 async function addVideoDevice(id){
  if(!id||cameraIds().includes(id))return;
- await rememberCamera(id);
+ await restoreSceneDevice('camera',id);await rememberCamera(id);
  selectedDevices.cameraIds=[...new Set([...cameraIds(),id])];if(!selectedDevices.cameraId)selectedDevices.cameraId=id;
  await saveDeviceSelections();renderMediaDeviceLists();renderLayerCameraDevice(selectedLayer());
  try{await openCameraInput(id);applyScene();}catch(e){document.getElementById('video-message').textContent=e.message;}
@@ -2854,6 +2952,7 @@ async function addAudioDevice(id){
  if(!id||audioInputs().some(i=>i.id===id))return;
  if(window.streamWirelessAudioSlots.isAudio(id))return;
  if(audioInputs().filter(i=>!window.streamWirelessAudioSlots.isAudio(i.id)).length>=12){document.getElementById('audio-message').textContent='Maximum 12 local audio inputs.';return;}
+ await restoreSceneDevice('audio',id);
  const found=(await navigator.mediaDevices.enumerateDevices().catch(()=>[])).find(d=>d.kind==='audioinput'&&d.deviceId===id);const input={id,label:found?.label||deviceLabel('audio-device',id,'Microphone'),groupId:found?.groupId||'',gain:1,muted:!!window.wirelessCameras?.isAudio(id)};audioInputs().push(input);
  selectedDevices.microphoneId=audioInputs()[0]?.id||'';
  try{if(outputAudioContext&&mixMaster)await attachAudioInput(input);}catch(e){selectedDevices.audioInputs=audioInputs().filter(i=>i.id!==id);selectedDevices.microphoneId=audioInputs()[0]?.id||'';document.getElementById('audio-message').textContent=e.message;return;}
@@ -2876,6 +2975,7 @@ async function resolveAudioInputStream(id){
 }
 async function removeAudioInput(id){
  if(window.streamWirelessAudioSlots.isAudio(id)){document.getElementById('audio-message').textContent='This microphone belongs to a saved wireless camera. Mute it, or remove its camera to delete it.';return;}
+ const removed=audioInputs().find(i=>i.id===id);if(removed)selectedDevices.removedAudioIdentities=window.deviceRegistry.archive(selectedDevices.removedAudioIdentities||[],removed);
  selectedDevices.audioInputs=audioInputs().filter(i=>i.id!==id);selectedDevices.microphoneId=audioInputs()[0]?.id||'';
  if(testedAudioDeviceId===id)await resetMicrophoneMeter();detachAudioInput(id);await saveDeviceSelections();renderMediaDeviceLists();
 }
@@ -2924,7 +3024,7 @@ function updateMixGains(){
  if(!outputAudioContext||!mixMaster)return;
  const now=outputAudioContext.currentTime;
  mixMaster.gain.setTargetAtTime(selectedDevices.masterMuted?0:selectedDevices.masterGain??1,now,.015);
- for(const i of audioInputs()){const node=mixInputs?.get(i.id)?.gain;if(node)node.gain.setTargetAtTime(i.muted?0:i.gain??1,now,.015);}
+ for(const i of audioInputs()){const node=mixInputs?.get(i.id)?.gain;if(node)node.gain.setTargetAtTime(i.muted?0:i.gain??1,now,.015);const gate=mixInputs?.get(i.id)?.sceneGate;if(gate)gate.gain.setTargetAtTime(window.sceneAudio.allowed(programScene(),i.id)?1:0,now,.015);}
 }
 async function attachAudioInput(input){
  const pending=mixPending.get(input.id);if(pending)return pending;
@@ -2935,11 +3035,11 @@ async function openMixInput(input){
  const context=outputAudioContext,master=mixMaster,generation=mixGeneration;
  const resolved=await resolveAudioInputStream(input.id);if(!resolved)return;const {stream,shared}=resolved;
  const current=audioInputs().find(i=>i.id===input.id);if(generation!==mixGeneration||!current||context!==outputAudioContext||master!==mixMaster||(window.wirelessCameras?.isAudio(input.id)&&window.wirelessCameras.audio(input.id)!==stream)){if(!shared)stream.getTracks().forEach(t=>t.stop());return;}
- let source,gain,meter,rack;try{source=context.createMediaStreamSource(stream);gain=context.createGain();gain.gain.value=current.muted?0:current.gain??1;meter=createMixMeter(context);rack=streamEffectChain.create(context);rack.update(current.effects);source.connect(rack.input);rack.output.connect(gain).connect(meter.node).connect(mixMasterRack.input);mixInputs.set(input.id,{source,gain,stream,shared,meter,rack});mixRetryAt.delete(input.id);syncMonitoring();}catch(error){source?.disconnect();rack?.dispose();gain?.disconnect();meter?.node.disconnect();if(!shared)stream.getTracks().forEach(t=>t.stop());throw error;}
+ let source,gain,meter,rack,sceneGate;try{source=context.createMediaStreamSource(stream);gain=context.createGain();gain.gain.value=current.muted?0:current.gain??1;meter=createMixMeter(context);rack=streamEffectChain.create(context);rack.update(current.effects);source.connect(rack.input);sceneGate=context.createGain();sceneGate.gain.value=window.sceneAudio.allowed(programScene(),input.id)?1:0;rack.output.connect(gain).connect(meter.node).connect(sceneGate).connect(mixMasterRack.input);mixInputs.set(input.id,{source,gain,stream,shared,meter,rack,sceneGate});mixRetryAt.delete(input.id);syncMonitoring();}catch(error){source?.disconnect();rack?.dispose();gain?.disconnect();sceneGate?.disconnect();meter?.node.disconnect();if(!shared)stream.getTracks().forEach(t=>t.stop());throw error;}
  for(const t of stream.getAudioTracks())t.addEventListener("ended",()=>{if(mixInputs?.get(input.id)?.stream!==stream)return;detachAudioInput(input.id);mixRetryAt.set(input.id,Date.now()+1000);},{once:true});
 }
 function detachAudioInput(id){
- const entry=mixInputs?.get(id);if(!entry)return;entry.source.disconnect();entry.rack?.dispose();entry.gain.disconnect();entry.meter?.node.disconnect();if(!entry.shared)entry.stream.getTracks().forEach(t=>t.stop());mixInputs.delete(id);syncMonitoring();
+ const entry=mixInputs?.get(id);if(!entry)return;entry.source.disconnect();entry.rack?.dispose();entry.gain.disconnect();entry.sceneGate?.disconnect();entry.meter?.node.disconnect();if(!entry.shared)entry.stream.getTracks().forEach(t=>t.stop());mixInputs.delete(id);syncMonitoring();
 }
 function cleanupMixer(){mixMonitor?.dispose();mixMonitor=null;mixGeneration=(mixGeneration||0)+1;mixPending.clear();mixRetryAt.clear();for(const id of mixInputs?.keys()||[])detachAudioInput(id);mixMasterRack?.dispose();mixMasterRack=null;mixMaster?.disconnect();mixProtection?.compressor.disconnect();mixProtection?.ceiling.disconnect();mixProtection?.meter.node.disconnect();mixMaster=null;mixProtection=null;}
 async function connectMixer(destination,{monitor=true}={}){

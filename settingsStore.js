@@ -64,6 +64,8 @@ function normalizeDeviceConfig(d={}){
  if(Array.isArray(d.videoEffects))result.videoEffects=videoEffects.normalizeDevices(d.videoEffects);
  if(Array.isArray(d.cameraIdentities))result.cameraIdentities=d.cameraIdentities.filter(x=>x?.id).slice(0,12).map(x=>({id:String(x.id).slice(0,512),label:String(x.label||'').slice(0,240),groupId:String(x.groupId||'').slice(0,512)}));
  if(Array.isArray(d.wirelessCameras))result.wirelessCameras=require('./wirelessCameraServer').normalizeSlots(d.wirelessCameras);
+ if(Array.isArray(d.removedWirelessSlots))result.removedWirelessSlots=d.removedWirelessSlots.filter(x=>typeof x?.id==='string'&&x.id.startsWith('wireless:')&&Number.isInteger(x.number)&&x.number>=1&&x.number<=999).slice(-64).map(x=>({id:x.id.slice(0,64),number:x.number,name:String(x.name||'').slice(0,80)}));
+ for(const key of ['removedCameraIdentities','removedAudioIdentities'])if(Array.isArray(d[key]))result[key]=d[key].filter(x=>x?.id).slice(-64).map(x=>({id:String(x.id).slice(0,512),label:String(x.label||'').slice(0,240),groupId:String(x.groupId||'').slice(0,512)}));
  const gain=x=>Number.isFinite(Number(x))?Math.max(0,Math.min(1,Number(x))):1;
  if(Array.isArray(d.audioInputs)||result.wirelessCameras?.length||wirelessAudio.isAudio(result.microphoneId)){
   const inputs=Array.isArray(d.audioInputs)?d.audioInputs:result.microphoneId&&!wirelessAudio.isAudio(result.microphoneId)?[{id:result.microphoneId,label:'Microphone',gain:1,muted:false}]:[];
@@ -280,7 +282,8 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
           id: String(scene.id || `scene-${index + 1}`).slice(0, 64),
           name: String(scene.name || `Scene ${index + 1}`).trim().slice(0, 48),
           cameraVisible: scene.cameraVisible === true,
-          programVisible: scene.programVisible === true
+          programVisible: scene.programVisible === true,
+          ...(Array.isArray(scene.audioSources)?{audioSources:require('./sceneAudio').normalize(scene.audioSources)}:{})
         };
         if (scene.custom !== true) return common;
         return {
@@ -317,6 +320,7 @@ function createSettingsStore(userDataPath, safeStorage, fileSystem = fs) {
               ...(layer.type==='camera'&&layer.deviceId?{deviceId:String(layer.deviceId).slice(0,512)}:{}),
               imagePath: typeof layer.imagePath === 'string' ? layer.imagePath.slice(0, 2048) : '',
               transparent: layer.transparent === true,
+              ...(layer.type==='widgets'?{widget:require('./widgetConfig').normalize(layer.widget)}:{}),
               offlineMode: layer.type === 'program' && ['none','preserve','placeholder'].includes(layer.offlineMode)
                 ? layer.offlineMode : 'none',
               offlineText: layer.type === 'program' ? String(layer.offlineText || '').slice(0,500) : '',
