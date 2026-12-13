@@ -1,0 +1,25 @@
+const {app,BrowserWindow}=require('electron'),fs=require('fs'),path=require('path'),os=require('os'),a=require('assert/strict');
+app.commandLine.appendSwitch('use-fake-device-for-media-stream');app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+app.setPath('userData',fs.mkdtempSync(path.join(os.tmpdir(),'stream-designer-ui-')));
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{require('../main');await app.whenReady();let w;
+for(let i=0;i<100&&!w;i++){await wait(100);w=BrowserWindow.getAllWindows().find(x=>x.webContents.getURL().endsWith('index.html'));}
+if(!w)throw Error('No main window');
+const run=s=>w.webContents.executeJavaScript(s,true);await wait(2000);
+await run("document.querySelector('[data-page=scenes]').click();const s={id:'smoke',name:'Smoke',custom:true,layers:[newLayer('widgets')]};scenes.push(s);activeSceneId=s.id;selectedLayerId=s.layers[0].id;s.layers[0].widget={mode:'independent',kind:'timer'};renderCustomEditor()");
+await wait(1200);await run("document.querySelector('#scene-audio-list button[title=\"Audio properties\"]').click()");await wait(650);
+a.equal(await run("document.querySelector('#scene-audio-list button[title=\"Audio properties\"]').hasAttribute('data-morph-owned')"),true);a.equal(await run("document.querySelector('#source-inspector').hidden"),false);
+await run("document.querySelector('#audio-source-properties button').click()");await wait(150);a.equal(await run("document.querySelector('#scene-audio-list button[title=\"Audio properties\"]').hasAttribute('data-morph-owned')"),true);
+await run("document.querySelector('#source-inspector button[aria-label=Done]').click()");await wait(650);a.equal(await run("document.querySelector('#source-inspector').hidden"),true);a.equal(await run("document.querySelector('#scene-audio-list button[title=\"Audio properties\"]').hasAttribute('data-morph-owned')"),false);
+console.log('PASS Stream audio inspector morph and mute rebuild');
+await wait(1200);await run("document.querySelector('[aria-label^=\"Source properties\"]').click()");
+const click=t=>run("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==="+JSON.stringify(t)+"&&b.getClientRects().length).click()");
+await wait(650);await click('Open Widget Designer');await click('Customize design');await click('+ Add text');
+a.equal(await run("document.querySelector('#widget-design-inspector').hidden"),false);
+await run("document.querySelector('[data-widget-info=\"-1\"]').click()");await wait(650);a.equal(await run("document.querySelector('[data-widget-info=\"-1\"]').hasAttribute('data-morph-owned')"),true);
+await run("document.querySelector('#widget-design-inspector button[aria-label=Done]').click()");await wait(650);a.equal(await run("document.querySelector('#widget-design-inspector').hidden"),true);a.equal(await run("document.querySelector('[data-widget-info=\"-1\"]').hasAttribute('data-morph-owned')"),false);
+await click('Cancel');a.equal(await run("!!currentScene().layers[0].widget.design"),false);
+await run("openIndependentWidgetDesigner(currentScene().layers[0])");await click('Customize design');await click('+ Add text');await click('Save design');
+a.equal(await run("currentScene().layers[0].widget.design.layers.length"),4);
+console.log('PASS Stream full UI save/cancel');app.exit(0);
+})().catch(e=>{console.error(e);app.exit(1)});

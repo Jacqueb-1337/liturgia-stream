@@ -114,7 +114,7 @@ for(const tab of tabs){
   void window.sceneInterfaceMotion.transition('tabs',()=>{
     tabs.forEach(item=>item.classList.toggle('active',item===tab));
     pages.forEach(page=>page.classList.toggle('active',page===target));
-    window.programPip.syncPage(target.id==='page-live');refreshSceneIndicators();
+    window.programPip.syncPage(target.id==='page-live');if(target.id!=='page-scenes')window.sourceInspector.hide();refreshSceneIndicators();
   });
  });
 }
@@ -224,10 +224,10 @@ function applyScene() {
        (layer.offlineMode==='placeholder' && layer.offlineText)))
     : !!programFrame);
   const hasCamera=scene.custom?scene.layers.some(l=>l.visible&&l.type==='camera'&&(cameraForLayer(l)||window.wirelessCameras?.find(l.deviceId||selectedDevices.cameraId||cameraIds()[0]))):sceneHasSource(scene,'camera')&&!!cameraStream;void syncSceneCameras(scene);
-  const hasOther = scene.custom && scene.layers.some((layer) => layer.visible && (layer.type === 'text' || layer.type === 'widgets' && !!widgetFrames.get(layer.id) || (layer.type === 'image' && imageCache.get(layer.imagePath)?.complete)));
-  preview.hidden = !programTransition && !hasProgram && !hasCamera && !hasOther;
+  const hasOther = scene.custom && scene.layers.some((layer) => layer.visible && (layer.type === 'text' || layer.type === 'widgets' || (layer.type === 'image' && imageCache.get(layer.imagePath)?.complete)));
+  preview.hidden = !outputActive && !programTransition && !hasProgram && !hasCamera && !hasOther;
   sceneCameraPreview.hidden = true;
-  previewEmpty.hidden = !!programTransition || hasProgram || hasCamera || hasOther;
+  previewEmpty.hidden = outputActive || !!programTransition || hasProgram || hasCamera || hasOther;
   previewState.textContent = scene.name;
   if (!hasProgram && !hasCamera && !hasOther) {
     const needsProgram = sceneHasSource(scene, 'program');
@@ -373,7 +373,7 @@ function paintScene(ctx,scene){
  const enter=T.normalize(scene?.transition),exit=t.exit,now=performance.now();
  if(t.start===null){
  const missing=scene?.custom&&scene.layers.some(l=>l.visible&&(l.type==='program'&&programSocket?.readyState===WebSocket.OPEN&&!programReceivers.get(l.id)?.frame||l.type==='widgets'&&(l.widget?.mode==='independent'||programSocket?.readyState===WebSocket.OPEN)&&!widgetFrames.get(l.id)));
- if(missing&&now<t.deadline){ctx.drawImage(t.previous,0,0,w,h);return;}t.start=now;
+ if(missing&&now<t.deadline){ctx.drawImage(t.previous,0,0,w,h);return;}t.start=now;updateMixGains();
  }
  const a=T.duration(enter.entry,enter.entryMs),b=T.duration(exit.exit,exit.exitMs),elapsed=now-t.start;
  if(elapsed>=Math.max(a,b)){programTransition=null;queueMicrotask(()=>{updateProgramReceivers();applyScene();});paintSceneContent(ctx,scene,w,h);return;}
@@ -877,9 +877,24 @@ function applySceneAudioEdit(scene,rows){
  if(programScene()?.id===scene.id)updateMixGains();
  void persistScenes(true);renderSceneAudioSources(scene);
 }
+function inspectorAnchor(list,id,title){return ()=>[...document.getElementById(list).children].find(row=>row.dataset.layerId===id)?.querySelector('button[title='+JSON.stringify(title)+']');}
+function openSceneAudioInspector(scene,id,name){
+ if(currentScene()!==scene)return;
+ const master=id===window.sceneAudio.MASTER;
+ window.sourceInspector.showAudio(scene.id,id,name,panel=>{
+ const row=()=>window.sceneAudio.sources(scene).find(x=>x.id===id);
+ const button=(title,fn)=>{const b=document.createElement('button');b.type='button';b.className='button secondary';b.textContent=title;b.onclick=fn;panel.append(b);return b;};
+ const mute=button(row()?.muted?'Unmute in scene':'Mute in scene',()=>{if(currentScene()!==scene||!row())return;applySceneAudioEdit(scene,window.sceneAudio.edit(scene,audioInputs(),id,'mute'));mute.textContent=row()?.muted?'Unmute in scene':'Mute in scene';});
+ const item=()=>master?selectedDevices:audioInputs().find(i=>i.id===id),key=master?'masterGain':'gain';
+ if(!item())return;
+ const label=document.createElement('label');label.textContent='Global mixer volume';const slider=document.createElement('input');slider.type='range';slider.min=-60;slider.max=0;slider.step=.5;slider.value=Math.max(-60,20*Math.log10(Math.max(.001,item()[key]??1)));label.append(slider);panel.append(label);
+ slider.oninput=()=>{const i=item();if(i){i[key]=Number(slider.value)<=-60?0:10**(Number(slider.value)/20);updateMixGains();}};slider.onchange=()=>{void saveDeviceSelections();renderMixer();};
+ button('Edit audio effects',()=>{window.sourceInspector.hide();document.querySelector('[data-page=audio]').click();window.deviceCards?.edit(master?'master':id);});
+  },inspectorAnchor('scene-audio-list',id,'Audio properties'));
+}
 function renderSceneAudioSources(scene=currentScene()){
  const list=document.getElementById('scene-audio-list'),add=document.getElementById('scene-audio-add');if(!list||!scene)return;
- const inputs=audioInputs(),rows=window.sceneAudio.sources(scene),editing=list.classList.contains('source-editing');
+ const inputs=audioInputs(),rows=window.sceneAudio.sources(scene),editing=list.classList.contains('source-editing');if(currentScene()===scene)window.sourceInspector.sync(scene.id,selectedLayer(),rows);
  list.replaceChildren();
  const edit=(id,action)=>{if(currentScene()===scene)applySceneAudioEdit(scene,window.sceneAudio.edit(scene,inputs,id,action));};
  for(const r of rows){
@@ -887,7 +902,7 @@ function renderSceneAudioSources(scene=currentScene()){
  const name=document.createElement('button');name.type='button';name.className='button secondary layer-select';name.textContent=r.id===window.sceneAudio.MASTER?'Master (all mixer inputs)':inputs.find(i=>i.id===r.id)?.label||((selectedDevices.removedAudioIdentities||[]).find(i=>i.id===r.id)?.label||'Audio source')+' (not added)';
  const actions=document.createElement('div');actions.className='source-actions';actions.inert=editing;
  const control=(icon,title,callback)=>{const b=document.createElement('button');b.type='button';b.className='button secondary';b.title=title;b.setAttribute('aria-label',title+' '+name.textContent);b.innerHTML='<i aria-hidden="true" class="'+icon+'"></i>';b.onclick=callback;b.style.setProperty('--action-index',actions.children.length);actions.append(b);};
- control(r.muted?'fa-solid fa-volume-xmark':'fa-solid fa-volume-high',r.muted?'Unmute':'Mute',()=>edit(r.id,'mute'));
+ control('fa-solid fa-circle-info','Audio properties',()=>openSceneAudioInspector(scene,r.id,name.textContent)); control(r.muted?'fa-solid fa-volume-xmark':'fa-solid fa-volume-high',r.muted?'Unmute':'Mute',()=>edit(r.id,'mute'));
  const move=delta=>{if(currentScene()!==scene)return;const next=window.sceneAudio.sources(scene),i=next.findIndex(x=>x.id===r.id),j=i+delta;if(j<0||j>=next.length)return;[next[i],next[j]]=[next[j],next[i]];applySceneAudioEdit(scene,next);};
  control('fa-solid fa-arrow-up','Move up',()=>move(-1));control('fa-solid fa-arrow-down','Move down',()=>move(1));
  const trash=document.createElement('button');trash.type='button';trash.className='source-trash button';trash.title='Remove '+name.textContent;trash.setAttribute('aria-label',trash.title);trash.innerHTML='<i class="fa-solid fa-trash-can" aria-hidden="true"></i>';trash.inert=!editing;
@@ -901,14 +916,35 @@ function updateWidget(layer,patch,visibility=false){
  if(visibility&&outputActive&&liveSceneSnapshot?.id===currentScene()?.id){const live=liveSceneSnapshot.layers.find(l=>l.id==='live-'+layer.id);if(live)live.widget={...window.widgetConfig.normalize(live.widget),shown:layer.widget.shown};}
  updateProgramReceivers();applyScene();void persistScenes(true);
 }
+let independentDesigner=null,designerTarget=null;
+function openIndependentWidgetDesigner(layer){
+ const scene=currentScene();if(!scene?.layers.includes(layer))return;
+ if(!independentDesigner){
+ const overlay=document.createElement('section');overlay.id='independent-widget-designer';overlay.hidden=true;overlay.setAttribute('aria-label','Widget Designer');
+ const toolbar=document.createElement('header'),title=document.createElement('strong');title.textContent='Widget Designer';toolbar.append(title);
+ const root=document.createElement('div');overlay.append(toolbar,root);document.body.append(overlay);
+ const editor=window.StreamWidgetDesigner.createWidgetDesigner(root,{importImage:()=>window.liturgiaStream.chooseWidgetImage(),readImage:p=>window.liturgiaStream.previewWidgetImage(p)});
+ for(const [name,save] of [['Cancel',false],['Save design',true]]){const b=document.createElement('button');b.className='button secondary';b.textContent=name;b.onclick=()=>closeIndependentWidgetDesigner(save);toolbar.append(b);}
+ independentDesigner={overlay,editor};
+ }
+ designerTarget={scene,layer};window.sourceInspector.hide();independentDesigner.overlay.hidden=false;
+ const w=window.widgetConfig.normalize(layer.widget);independentDesigner.editor.load(w.kind,w.design);independentDesigner.editor.setParams(w.params);
+}
+function closeIndependentWidgetDesigner(save){
+ if(!designerTarget)return;
+ const {scene,layer}=designerTarget,raw=independentDesigner.editor.serialize();
+ designerTarget=null;independentDesigner.editor.close();independentDesigner.overlay.hidden=true;
+ if(currentScene()!==scene||!scene.layers.includes(layer))return;
+ if(save)updateWidget(layer,{design:raw});renderCustomEditor();
+}
 function renderWidgetEditor(layer){
  const panel=document.getElementById('layer-widget-settings');panel.hidden=layer?.type!=='widgets';panel.replaceChildren();if(panel.hidden)return;
  const w=window.widgetConfig.normalize(layer.widget);
  const label=(name)=>{const el=document.createElement('label');el.textContent=name;panel.append(el);return el;};
  const choice=(name,value,options,change)=>{const row=document.createElement('div');row.className='editor-fields';label(name);for(const [v,title] of options){const b=document.createElement('button');b.type='button';b.className='button '+(value===v?'primary':'secondary');b.textContent=title;b.setAttribute('aria-pressed',String(value===v));b.onclick=()=>{change(v);renderWidgetEditor(layer);};row.append(b);}panel.append(row);};
  choice('Widget source',w.mode,[['follow','Follow Worship'],['independent','Independent']],mode=>updateWidget(layer,{mode}));
- if(w.mode!=='independent')return;
- choice('Widget type',w.kind,[['timer','Timer'],['lowerthird','Lower third'],['alert','Alert']],kind=>updateWidget(layer,{kind,params:{},layout:null}));
+ if(w.mode!=='independent')return;const designButton=document.createElement('button');designButton.type='button';designButton.className='button primary';designButton.textContent='Open Widget Designer';designButton.onclick=()=>openIndependentWidgetDesigner(layer);panel.append(designButton);
+ choice('Widget type',w.kind,[['timer','Timer'],['lowerthird','Lower third'],['alert','Alert']],kind=>updateWidget(layer,{kind,params:{},layout:null,design:null}));
  choice('Visibility',String(w.shown),[['true','Show'],['false','Hide']],v=>updateWidget(layer,{shown:v==='true'},true));
  const opts={font:window.widgetConfig.fonts,animation:['slide','fade','scale'],theme:['default','minimal','modern','broadcast'],position:['bottomleft','topleft','bottomright','topright'],style:['1','2','3','4','5','6','7'],boxAlign:['left','center','right']};
  for(const [key,value] of Object.entries(w.params)){
@@ -932,7 +968,7 @@ function renderSceneTransitionSettings(scene){
 function renderCustomEditor() {
   const scene = currentScene();
   customEditor.hidden = !scene?.custom; document.getElementById("reset-builtin-scene").hidden=!isBuiltinScene(scene); document.getElementById("remove-custom-scene").hidden=isBuiltinScene(scene);
-  if (!scene?.custom) {window.sourceEffectRackUi?.close();return;}
+  if (!scene?.custom) {window.sourceInspector.hide();window.sourceEffectRackUi?.close();return;}
   document.getElementById('custom-scene-name').value = scene.name;
   if (!scene.layers.some((layer) => layer.id === selectedLayerId)) selectedLayerId = scene.layers.at(-1)?.id || '';
   layerList.replaceChildren();renderSceneAudioSources(scene);renderSceneTransitionSettings(scene);
@@ -966,7 +1002,7 @@ function renderCustomEditor() {
       button.onclick = callback;
       button.style.setProperty('--action-index',actions.children.length);actions.append(button);
     };
-    row.append(select);
+    row.append(select); control('fa-solid fa-circle-info','Source properties',()=>{if(currentScene()!==scene)return;selectedLayerId=layer.id;renderCustomEditor();window.sourceInspector.showVisual(scene.id,layer.id,layer.name,inspectorAnchor('layer-list',layer.id,'Source properties'));});
     if (layer.type === 'program') {
       control('fa-solid fa-pen-to-square', 'Edit Worship display styles and layout', () => { void editProgramLayer(layer.id); });
       control('fa-solid fa-gear', 'Configure source when Worship disconnects', () => editOfflineProgramLayer(layer.id));
@@ -1005,8 +1041,8 @@ function renderCustomEditor() {
     row.append(actions,trash);layerList.append(row);
   }
   const layer = selectedLayer();
-  layerProperties.hidden = !layer;renderWidgetEditor(layer);
-  customEditor.classList.add('program-source-selected');
+  window.sourceInspector.sync(scene.id,layer,window.sceneAudio.sources(scene));layerProperties.hidden = !layer || !window.sourceInspector.isVisual();renderWidgetEditor(layer);
+  customEditor.classList.remove('program-source-selected');
   worshipStyleController.setLayer(null);
   if (layer) {
     document.getElementById('layer-name').value = layer.name;renderLayerCameraDevice(layer);
@@ -1241,7 +1277,7 @@ layerMenu.addEventListener('click', (event) => {
   window.streamMotion.show(layerMenu,false);
   if (action === 'edit') {
     if (selectedLayer()?.type === 'program') void editProgramLayer(selectedLayerId);
-    else layerProperties.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    else {const layer=selectedLayer(),scene=currentScene();if(layer&&scene)window.sourceInspector.showVisual(scene.id,layer.id,layer.name,inspectorAnchor('layer-list',layer.id,'Source properties'));}
   }
   if (action === 'duplicate') duplicateSelectedLayer();
   if (action === 'fit') document.getElementById('layer-fit').click();
@@ -3117,7 +3153,7 @@ function updateMixGains(){
  if(!outputAudioContext||!mixMaster)return;
  const now=outputAudioContext.currentTime;
  mixMaster.gain.setTargetAtTime(selectedDevices.masterMuted?0:selectedDevices.masterGain??1,now,.015);
- for(const i of audioInputs()){const node=mixInputs?.get(i.id)?.gain;if(node)node.gain.setTargetAtTime(i.muted?0:i.gain??1,now,.015);const gate=mixInputs?.get(i.id)?.sceneGate;if(gate)gate.gain.setTargetAtTime(window.sceneAudio.allowed(programScene(),i.id)?1:0,now,.015);}
+ for(const i of audioInputs()){const node=mixInputs?.get(i.id)?.gain;if(node)node.gain.setTargetAtTime(i.muted?0:i.gain??1,now,.015);window.sceneAudio.updateGate(mixInputs?.get(i.id),window.sceneAudio.allowed(programScene(),i.id)?1:0,now,programTransition);}
 }
 async function attachAudioInput(input){
  const pending=mixPending.get(input.id);if(pending)return pending;
@@ -3128,7 +3164,7 @@ async function openMixInput(input){
  const context=outputAudioContext,master=mixMaster,generation=mixGeneration;
  const resolved=await resolveAudioInputStream(input.id);if(!resolved)return;const {stream,shared}=resolved;
  const current=audioInputs().find(i=>i.id===input.id);if(generation!==mixGeneration||!current||context!==outputAudioContext||master!==mixMaster||(window.wirelessCameras?.isAudio(input.id)&&window.wirelessCameras.audio(input.id)!==stream)){if(!shared)stream.getTracks().forEach(t=>t.stop());return;}
- let source,gain,meter,rack,sceneGate;try{source=context.createMediaStreamSource(stream);gain=context.createGain();gain.gain.value=current.muted?0:current.gain??1;meter=createMixMeter(context);rack=streamEffectChain.create(context);rack.update(current.effects);source.connect(rack.input);sceneGate=context.createGain();sceneGate.gain.value=window.sceneAudio.allowed(programScene(),input.id)?1:0;rack.output.connect(gain).connect(meter.node).connect(sceneGate).connect(mixMasterRack.input);mixInputs.set(input.id,{source,gain,stream,shared,meter,rack,sceneGate});mixRetryAt.delete(input.id);syncMonitoring();}catch(error){source?.disconnect();rack?.dispose();gain?.disconnect();sceneGate?.disconnect();meter?.node.disconnect();if(!shared)stream.getTracks().forEach(t=>t.stop());throw error;}
+ let source,gain,meter,rack,sceneGate;try{source=context.createMediaStreamSource(stream);gain=context.createGain();gain.gain.value=current.muted?0:current.gain??1;meter=createMixMeter(context);rack=streamEffectChain.create(context);rack.update(current.effects);source.connect(rack.input);sceneGate=context.createGain();sceneGate.gain.value=window.sceneAudio.allowed(programScene(),input.id)?1:0;rack.output.connect(gain).connect(meter.node).connect(sceneGate).connect(mixMasterRack.input);mixInputs.set(input.id,{source,gain,stream,shared,meter,rack,sceneGate,sceneTarget:sceneGate.gain.value});mixRetryAt.delete(input.id);syncMonitoring();}catch(error){source?.disconnect();rack?.dispose();gain?.disconnect();sceneGate?.disconnect();meter?.node.disconnect();if(!shared)stream.getTracks().forEach(t=>t.stop());throw error;}
  for(const t of stream.getAudioTracks())t.addEventListener("ended",()=>{if(mixInputs?.get(input.id)?.stream!==stream)return;detachAudioInput(input.id);mixRetryAt.set(input.id,Date.now()+1000);},{once:true});
 }
 function detachAudioInput(id){

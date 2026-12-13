@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('liturgiaStream', {
+  chooseWidgetImage:()=>ipcRenderer.invoke('widget:image:choose'),previewWidgetImage:file=>ipcRenderer.invoke('widget:image:preview',file),
   syncWidgets:requests=>ipcRenderer.send('widget:sync',requests),ackWidget:id=>ipcRenderer.send('widget:ack',id),onWidgetFrame:cb=>ipcRenderer.on('widget:frame',(_e,frame)=>cb(frame)),
   selectNetworkDock:key=>ipcRenderer.invoke('stream:network-dock:select',key),
   onDockRequest:cb=>ipcRenderer.on('stream:dock:request',(_e,m)=>cb(m)),dockResult:m=>ipcRenderer.send('stream:dock:result',m),

@@ -6,5 +6,6 @@
  function edit(scene,inputs,id,action){let rows=sources(scene);const row=rows.find(r=>r.id===id);if(action==='remove')return rows.filter(r=>r.id!==id);if(action==='add'&&!row){if(id===MASTER)return [{id:MASTER,muted:false}];if(!inputs.some(i=>i.id===id))return rows;rows=rows.filter(r=>r.id!==MASTER);rows.push({id,muted:false});}if(action==='mute'&&row)row.muted=!row.muted;return rows;}
  function choices(scene,inputs){const rows=sources(scene);return [{id:MASTER,label:'Master (all mixer inputs)'},...inputs].filter(i=>!rows.some(r=>r.id===i.id));}
  function remap(rows,map){return Array.isArray(rows)?normalize(rows.map(r=>({...r,id:r.id===MASTER?MASTER:map[r.id]||r.id}))):rows;}
- return {MASTER,normalize,sources,allowed,edit,choices,remap};
+ function updateGate(input,target,now,transition){if(!input?.sceneGate||transition?.start===null||input.sceneTarget===target)return;const gain=input.sceneGate.gain;gain.cancelAndHoldAtTime(now);if(transition)gain.linearRampToValueAtTime(target,now+.5);else gain.setTargetAtTime(target,now,.015);input.sceneTarget=target;}
+ return {MASTER,normalize,sources,allowed,edit,choices,remap,updateGate};
 });

@@ -1,6 +1,6 @@
 {
   "name": "liturgia-stream",
-  "version": "0.1.32",
+  "version": "0.1.33",
   "private": false,
   "description": "Liturgia Worship streaming companion",
   "main": "main.js",
@@ -60,7 +60,17 @@
       "!.*/**",
       "!dist/**",
       "!dist-*/**",
-      "!**/*.map"
+      "!**/*.map",
+      "!tmp/**",
+      "!tmp-*/**",
+      "!tmp_*/**",
+      "!releases/**",
+      "!**/*.log",
+      "!**/.env*",
+      "!**/__pycache__/**",
+      "!**/*.pyc",
+      "!**/*.test.js",
+      "!**/test-*.js"
     ],
     "icon": "build/icon",
     "artifactName": "liturgia-stream.${ext}",

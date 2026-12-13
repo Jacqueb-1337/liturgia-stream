@@ -434,6 +434,25 @@ app.whenReady().then(() => {
       return bytes.length<=6*1024*1024?'data:image/webp;base64,'+bytes.toString('base64'):null;
     } catch(error){if(error.code==='ENOENT')return null;throw error}
   });
+  const widgetImagePath=require('./widgetImagePath');
+  ipcMain.handle('widget:image:choose',async(event)=>{
+    if(event.sender!==mainWindow?.webContents)return null;
+    const selected=await dialog.showOpenDialog(mainWindow,{properties:['openFile'],filters:[{name:'Images',extensions:['png','jpg','jpeg','webp','bmp']}]});
+    if(selected.canceled)return null;
+    const source=selected.filePaths[0],stat=await fs.promises.stat(source);
+    if(!stat.isFile()||stat.size>25*1024*1024)throw Error('Choose an image smaller than 25 MB.');
+    const image=require('electron').nativeImage.createFromPath(source);
+    if(image.isEmpty())throw Error('Could not decode image.');
+    const size=image.getSize();if(size.width*size.height>40e6)throw Error('Image is too large.');
+    const dir=path.join(app.getPath('userData'),'widget-backgrounds');await fs.promises.mkdir(dir,{recursive:true});
+    const dest=path.join(dir,require('crypto').randomUUID()+'.png');
+    await fs.promises.writeFile(dest,image.toPNG());return dest;
+  });
+  ipcMain.handle('widget:image:preview',async(event,file)=>{
+    if(event.sender!==mainWindow?.webContents||!widgetImagePath.managed(file,app.getPath('userData')))return null;
+    const stat=await fs.promises.stat(file);if(!stat.isFile()||stat.size>50*1024*1024)return null;
+    return 'data:image/png;base64,'+(await fs.promises.readFile(file)).toString('base64');
+  });
   ipcMain.handle('stream:image:choose', async () => {
     const selection = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }] });
     return selection.canceled ? null : selection.filePaths[0];
