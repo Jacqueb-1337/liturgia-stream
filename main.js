@@ -191,7 +191,10 @@ function dockRequest(m){
 
  return new Promise((resolve,reject)=>{const id=require('crypto').randomUUID(),timer=setTimeout(()=>{dockPending.delete(id);reject(Error('Stream did not respond'));},['start','stop'].includes(m.action)?60000:3500);dockPending.set(id,{resolve:result=>{if(m.action==='edit-fx'){mainWindow.show();mainWindow.focus();}resolve(result);},reject,timer});mainWindow.webContents.send('stream:dock:request',{id,...m});});
 }
+const networkDock=require('./networkStreamControl').client({request:dockRequest,connected:async url=>{const r=await dockRequest({action:'status'});return r.programConnected&&r.programStreamUrl===url;},approve:async(code,url)=>{if(!mainWindow||mainWindow.isDestroyed())return false;const r=await dialog.showMessageBox(mainWindow,{type:'question',title:'Pair Worship controls',message:'Allow this Worship computer to control Stream?',detail:'Compare this code with the Worship computer: '+code+'\n'+new URL(url).hostname+'\nOnly allow if the codes match.',buttons:['Decline','Allow'],defaultId:0,cancelId:0});return r.response===1;}});
+ipcMain.handle('stream:network-dock:select',(event,key)=>{if(event.sender!==mainWindow?.webContents)throw Error('Unauthorized');const instance=key?discovered.get(key):null;networkDock.select(instance?.programStreamUrl||'');});
 app.whenReady().then(() => {
+  app.once('will-quit',()=>networkDock.stop());
   const closeDock=require('./streamDockServer').startStreamDock({appData:app.getPath('appData'),request:dockRequest});app.once('will-quit',closeDock);
   settingsStore = createSettingsStore(app.getPath('userData'), safeStorage);
   if (app.isPackaged && process.platform === 'win32') {
