@@ -130,7 +130,20 @@ jobs:
             git log -10 --pretty='- %s' --no-merges | grep -Ev '^- (chore: release |[Rr]elease v?[0-9])' > release-notes.md || true
           fi
           if [ ! -s release-notes.md ]; then printf 'Maintenance and reliability improvements.\n' > release-notes.md; fi
-          gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 && gh release edit "$TAG" --notes-file release-notes.md --repo "$REPO" || gh release create "$TAG" --notes-file release-notes.md --repo "$REPO"
+          # All matrix jobs generate identical notes. A competing creator may win.
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            if ! gh release create "$TAG" --notes-file release-notes.md --repo "$REPO"; then
+              # Allow for API visibility delays, but fail if no release actually exists.
+              for attempt in 1 2 3 4 5; do
+                if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then break; fi
+                if [ "$attempt" -eq 5 ]; then
+                  echo "Could not create or find release $TAG"; exit 1
+                fi
+                sleep 2
+              done
+            fi
+          fi
+          gh release edit "$TAG" --notes-file release-notes.md --repo "$REPO"
 
           files_to_upload=(dist/*)
           echo "Files to upload: ${files_to_upload[*]}"
