@@ -135,15 +135,11 @@
                 <label for="layer-text" id="layer-text-label" hidden>Text</label><textarea id="layer-text" rows="3" maxlength="2000" hidden></textarea>
                 <button class="button secondary" id="choose-layer-image" hidden><i class="fa-solid fa-image" aria-hidden="true"></i> Choose image…</button>
 
-                <details class="source-layout-details"><summary>Position, size and opacity</summary><div class="editor-fields transform-fields">
-                  <label>X <input data-layer-field="x" type="number" step="1"></label>
-                  <label>Y <input data-layer-field="y" type="number" step="1"></label>
-                  <label>Width <input data-layer-field="width" type="number" min="20" step="1"></label>
-                  <label>Height <input data-layer-field="height" type="number" min="20" step="1"></label>
-                  <label>Opacity % <input data-layer-field="opacity" type="number" min="0" max="100" step="1"></label>
-                  <label id="layer-font-size-label" hidden>Text size <input data-layer-field="fontSize" type="number" min="8" max="300"></label>
-                  <label id="layer-color-label" hidden>Text color <input id="layer-color" type="color"></label>
-                </div></details>
+                <div class="editor-fields transform-fields">
+<label id="layer-font-size-label" hidden>Text size <input data-layer-field="fontSize" type="number" min="8" max="300"></label>
+<label id="layer-color-label" hidden>Text color <input id="layer-color" type="color"></label>
+</div>
+<button type="button" class="button secondary" id="layer-more-properties"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i> More properties</button>
 
                 <div class="layer-actions">
                   <button class="button secondary" id="layer-fit"><i class="fa-solid fa-expand" aria-hidden="true"></i> Fit canvas</button>
@@ -309,10 +305,9 @@
       <button type="submit" value="confirm" id="action-confirm-accept" class="button primary">Continue</button>
     </form>
   </dialog>
-  <div id="layer-context-menu" class="layer-context-menu" role="menu" hidden><button role="menuitem" data-menu-action="edit">Edit source</button><button role="menuitem" data-menu-action="duplicate">Duplicate source</button><button role="menuitem" data-menu-action="fit">Fit canvas</button><button role="menuitem" data-menu-action="remove">Remove source</button></div>
   <div id="program-receivers" aria-hidden="true"></div>
   <script src="snapLayout.js"></script>
   <script src="sourceStyleEditor.js"></script>
-  <script src="node_modules/animejs/dist/bundles/anime.umd.min.js"></script><script src="operatorMotion.js"></script><script src="diagnosticHealth.js"></script><script src="audioPluginBridge.js"></script><script src="audioEffects.js"></script><script src="noiseReduction.js"></script><script src="effectChain.js"></script><script src="sourcePopupMath.js"></script><script src="sourceAddMenu.js"></script><script src="sceneInterfaceMotion.js"></script><script src="programPip.js"></script><script src="programReveal.js"></script><script src="sceneTransitions.js"></script><script src="wirelessAudioSlots.js"></script><script src="audioMonitor.js"></script><script src="cameraIdentity.js"></script><script src="cameraLifecycle.js"></script><script src="hardwareZoom.js"></script><script src="videoEffects.js"></script><script src="videoFrameEffects.js"></script><script src="deviceRegistry.js"></script><script src="sceneAudio.js"></script><script src="obs/designer/design.js"></script><script src="widgetConfig.js"></script><script src="sourceInspector.js"></script><script src="widgetDesigner.js"></script><script src="renderer.js"></script><script src="eqVisual.js"></script><script src="eqAudition.js"></script><script src="effectRackUi.js"></script><script src="wirelessCameraUi.js"></script><script src="videoEffectRackUi.js"></script><script src="deviceCards.js"></script><script src="streamBenchmarkPlan.js"></script><script src="streamBenchmarkUi.js"></script>
+  <script src="node_modules/animejs/dist/bundles/anime.umd.min.js"></script><script src="operatorMotion.js"></script><script src="diagnosticHealth.js"></script><script src="audioPluginBridge.js"></script><script src="audioEffects.js"></script><script src="noiseReduction.js"></script><script src="effectChain.js"></script><script src="sourcePopupMath.js"></script><script src="sourceAddMenu.js"></script><script src="sceneInterfaceMotion.js"></script><script src="programPip.js"></script><script src="programReveal.js"></script><script src="sceneTransitions.js"></script><script src="wirelessAudioSlots.js"></script><script src="audioMonitor.js"></script><script src="cameraIdentity.js"></script><script src="cameraLifecycle.js"></script><script src="hardwareZoom.js"></script><script src="hardwareResolution.js"></script><script src="videoEffects.js"></script><script src="videoFrameEffects.js"></script><script src="deviceRegistry.js"></script><script src="sceneAudio.js"></script><script src="obs/designer/design.js"></script><script src="widgetConfig.js"></script><script src="sourceInspector.js"></script><script src="widgetDesigner.js"></script><script src="renderer.js"></script><script src="eqVisual.js"></script><script src="eqAudition.js"></script><script src="effectRackUi.js"></script><script src="wirelessCameraUi.js"></script><script src="videoEffectRackUi.js"></script><script src="deviceCards.js"></script><script src="streamBenchmarkPlan.js"></script><script src="streamBenchmarkUi.js"></script>
 <script src="morphSelect.js"></script></body>
 </html>

@@ -23,7 +23,7 @@
  bind(header,'');for(const edge of ['n','s','e','w','nw','ne','sw','se']){const h=doc.createElement('div');h.className='inspector-resize inspector-'+edge;h.setAttribute('aria-hidden','true');shell.append(h);bind(h,edge);}
  function collapse(value){stop();if(value===collapsed)return;if(value)expandedHeight=r.h;collapsed=value;shell.classList.toggle('minimized',value);body.hidden=value;min.title=value?'Restore properties':'Minimize properties';min.setAttribute('aria-label',min.title);min.setAttribute('aria-expanded',String(!value));min.firstElementChild.className='fa-solid '+(value?'fa-plus':'fa-minus');apply(fit({...r,h:value?44:expandedHeight},win.innerWidth,win.innerHeight));}
  let morph=null,origin=null,serial=0;
- function clear(){stop();gesture=null;shell.hidden=true;mode=null;sceneId=null;sourceId=null;}
+ function clear(){if(shell.contains(win.activeSourceContext?.trigger))win.activeSourceContext.destroy();stop();gesture=null;shell.hidden=true;mode=null;sceneId=null;sourceId=null;}
  function hide(){serial++;const old=morph;morph=null;origin=null;old?.destroy();clear();}
  function animateFrom(resolve){const anchor=resolve?.();if(!anchor||!win.createSourceAddMenu||!anchor.getBoundingClientRect().width||!anchor.getBoundingClientRect().height)return;const previous=morph;morph=null;previous?.destroy();shell.hidden=false;origin=resolve;const token=++serial;
   morph=win.createSourceAddMenu(anchor,()=>{}, {id:id+'-morph-'+token,manual:true,nonmodal:true,matchAnchor:true,floatingPanel:shell,resolveAnchor:resolve,onState:open=>{if(!open&&token===serial){const old=morph;morph=null;origin=null;clear();queueMicrotask(()=>old?.destroy());}}});morph.open();}

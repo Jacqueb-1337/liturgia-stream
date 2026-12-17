@@ -22,6 +22,7 @@ const types=Object.freeze({
  crop:['Crop / framing','crop',0,100,1,100,'%'],
  pan:['Pan / tilt','arrows-up-down-left-right',0,100,1,0,'%'],
  hardwareZoom:['Hardware zoom (USB)','magnifying-glass-plus',0,100,1,0,'%'],
+ usbResolution:['USB capture resolution','video',0,0,1,0,''],
  zoom:['Digital zoom','magnifying-glass-plus',100,500,1,100,'%'],
  position:['Position and scale','up-right-and-down-left-from-center',10,300,1,100,'%'],
  aspect:['Aspect ratio','expand',0,1,1,0,''],
@@ -39,6 +40,7 @@ function normalizeChain(raw){
   seen.add(f.id);const item={id:f.id,type:f.type,value:Math.max(min,Math.min(max,n)),enabled:f.enabled!==false};
   const bounded=(v,lo,hi,def)=>typeof v==='number'&&Number.isFinite(v)?Math.max(lo,Math.min(hi,v)):def;
   if(f.type==='whiteBalance')item.tint=bounded(f.tint,-100,100,0);
+  if(f.type==='usbResolution'){const w=Math.round(Number(f.width)),h=Math.round(Number(f.height));if(Number.isFinite(w)&&Number.isFinite(h)&&w>=16&&w<=8192&&h>=16&&h<=8192){item.width=w;item.height=h;}else{item.width=0;item.height=0;}item.label=String(f.label||'').slice(0,100);}
   if(f.type==='curves')for(const k of ['red','green','blue'])item[k]=bounded(f[k],0,100,50);
   if(f.type==='chroma'){item.color=typeof f.color==='string'&&/^#[0-9a-f]{6}$/i.test(f.color)?f.color:'#00ff00';item.softness=bounded(f.softness,1,100,15);item.spill=bounded(f.spill,0,100,50);}
   if(f.type==='transform'){item.flipX=f.flipX===true;item.flipY=f.flipY===true;}
@@ -92,6 +94,7 @@ function active(f){
  if(!f.enabled||!Object.hasOwn(types,f.type))return false;
  switch(f.type){
  case 'hardwareZoom':return false;
+ case 'usbResolution':return false;
  case 'crop':return f.width!==100||f.height!==100;
  case 'pan':return !f.cropId&&!!(f.x||f.y);
  case 'zoom':return f.value!==100;

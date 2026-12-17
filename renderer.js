@@ -887,8 +887,12 @@ function openSceneAudioInspector(scene,id,name){
  const mute=button(row()?.muted?'Unmute in scene':'Mute in scene',()=>{if(currentScene()!==scene||!row())return;applySceneAudioEdit(scene,window.sceneAudio.edit(scene,audioInputs(),id,'mute'));mute.textContent=row()?.muted?'Unmute in scene':'Mute in scene';});
  const item=()=>master?selectedDevices:audioInputs().find(i=>i.id===id),key=master?'masterGain':'gain';
  if(!item())return;
- const label=document.createElement('label');label.textContent='Global mixer volume';const slider=document.createElement('input');slider.type='range';slider.min=-60;slider.max=0;slider.step=.5;slider.value=Math.max(-60,20*Math.log10(Math.max(.001,item()[key]??1)));label.append(slider);panel.append(label);
- slider.oninput=()=>{const i=item();if(i){i[key]=Number(slider.value)<=-60?0:10**(Number(slider.value)/20);updateMixGains();}};slider.onchange=()=>{void saveDeviceSelections();renderMixer();};
+ button('Mixer volume',event=>{
+  const fields=document.createElement('div');fields.className='source-context-fields';
+  const label=document.createElement('label');label.textContent='Global mixer volume (dB)';const slider=document.createElement('input');slider.type='range';slider.min=-60;slider.max=0;slider.step=.5;slider.value=Math.max(-60,20*Math.log10(Math.max(.001,item()?.[key]??1)));const out=document.createElement('output');out.textContent=slider.value;label.append(slider,out);fields.append(label);
+  slider.oninput=()=>{const i=item();if(i&&currentScene()===scene&&row()){i[key]=Number(slider.value)<=-60?0:10**(Number(slider.value)/20);out.textContent=slider.value;updateMixGains();}};slider.onchange=()=>{void saveDeviceSelections();renderMixer();};
+  window.openSourceContextMenu(event,{label:'Mixer volume',content:fields,width:270});
+ });
  button('Edit audio effects',()=>{window.sourceInspector.hide();document.querySelector('[data-page=audio]').click();window.deviceCards?.edit(master?'master':id);});
   },inspectorAnchor('scene-audio-list',id,'Audio properties'));
 }
@@ -1265,29 +1269,28 @@ editorInteraction.addEventListener('contextmenu', (event) => {
   showLayerMenu(event);
 });
 
-const layerMenu = document.getElementById('layer-context-menu');
-function showLayerMenu(event) {
-  window.streamMotion.show(layerMenu,true);
-  layerMenu.style.left = `${Math.min(event.clientX, window.innerWidth - layerMenu.offsetWidth - 8)}px`;
-  layerMenu.style.top = `${Math.min(event.clientY, window.innerHeight - layerMenu.offsetHeight - 8)}px`;
-  layerMenu.querySelector('[data-menu-action="edit"]').focus();
+function openLayerLayoutMenu(event,group='layout'){
+ const layer=selectedLayer(),scene=currentScene();if(!layer||!scene)return;
+ const panel=document.createElement('div');panel.className='source-context-fields';
+ const fields=group==='opacity'?[['opacity','Opacity %',0,100]]:[['x','X',-3840,3840],['y','Y',-3840,3840],['width','Width',20,3840],['height','Height',20,3840]];
+ for(const [key,title,min,max] of fields){const label=document.createElement('label');label.textContent=title;const input=document.createElement('input');input.type=group==='opacity'?'range':'number';input.min=min;input.max=max;input.step=1;input.value=key==='opacity'?Math.round(layer.opacity*100):layer[key];const out=document.createElement('output');out.textContent=input.value;label.append(input,out);panel.append(label);const apply=()=>{if(currentScene()!==scene||selectedLayer()!==layer||!Number.isFinite(input.valueAsNumber))return;const v=Math.max(min,Math.min(max,input.valueAsNumber));layer[key]=key==='opacity'?v/100:v;out.textContent=v;if(layer.type==='program')syncProgramLayerLayout(layer);updateSelectionOutline();};input.oninput=apply;input.onchange=()=>{apply();persistScenes();};}
+ window.openSourceContextMenu(event,{label:group==='opacity'?'Opacity':'Position and size',content:panel,width:270});
 }
-layerMenu.addEventListener('click', (event) => {
-  const action = event.target.closest('[data-menu-action]')?.dataset.menuAction;
-  window.streamMotion.show(layerMenu,false);
-  if (action === 'edit') {
-    if (selectedLayer()?.type === 'program') void editProgramLayer(selectedLayerId);
-    else {const layer=selectedLayer(),scene=currentScene();if(layer&&scene)window.sourceInspector.showVisual(scene.id,layer.id,layer.name,inspectorAnchor('layer-list',layer.id,'Source properties'));}
-  }
-  if (action === 'duplicate') duplicateSelectedLayer();
-  if (action === 'fit') document.getElementById('layer-fit').click();
-  if (action === 'remove') document.getElementById('layer-remove').click();
-});
-document.addEventListener('pointerdown', (event) => {
-  if (!layerMenu.contains(event.target)) window.streamMotion.show(layerMenu,false);
-});
+document.getElementById('layer-more-properties').onclick=e=>window.openSourceContextMenu(e,{label:'More properties',options:[['opacity','Opacity','adjust'],['layout','Position and size','arrows-up-down-left-right']],pick:key=>openLayerLayoutMenu(e,key)});
+function showLayerMenu(event) {
+ const layer=selectedLayer(),scene=currentScene();if(!layer||!scene)return;
+ const action=a=>{if(currentScene()!==scene||selectedLayer()!==layer)return;
+  if(a==='edit'){if(layer.type==='program')void editProgramLayer(layer.id);else window.sourceInspector.showVisual(scene.id,layer.id,layer.name,inspectorAnchor('layer-list',layer.id,'Source properties'));}
+  if(a==='opacity')openLayerLayoutMenu(event,'opacity');
+  if(a==='layout')openLayerLayoutMenu(event,'layout');
+  if(a==='duplicate')duplicateSelectedLayer();
+  if(a==='fit')document.getElementById('layer-fit').click();
+  if(a==='remove')document.getElementById('layer-remove').click();
+ };
+ window.openSourceContextMenu(event,{label:'Source actions',options:[['edit','Edit source','circle-info'],['opacity','Opacity','adjust'],['layout','Position and size','arrows-up-down-left-right'],['duplicate','Duplicate source','copy'],['fit','Fit canvas','expand'],['remove','Remove source','trash-can']],pick:action});
+}
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') window.streamMotion.show(layerMenu,false);
+  if(window.activeSourceContext)return;
   const typing = event.target instanceof HTMLElement &&
     (event.target.matches('input, textarea, select, [contenteditable="true"]'));
   if (typing) return;
@@ -2992,6 +2995,28 @@ function syncHardwareZoom(id,previous=[]){
  entry.zoomControl ||= window.hardwareZoom.controller(track,e=>{document.getElementById('video-message').textContent='Hardware zoom: '+(e.message||e.name);});
  void entry.zoomControl(f?.value??0);
 }
+function deviceResolutionEffect(id){return window.streamVideoEffects.forDevice(selectedDevices.videoEffects,id).findLast(f=>f.type==='usbResolution'&&f.enabled&&f.width>0&&f.height>0)||null;}
+const resolutionApplying=new Set();
+async function syncHardwareResolution(id,previous=[]){
+ if(!window.hardwareResolution||resolutionApplying.has(id))return;
+ const entry=cameraCaptures?.get(id),track=entry?.stream?.getVideoTracks()[0];if(!track)return;
+ const f=deviceResolutionEffect(id),cur=window.hardwareResolution.current(track);
+ if(f&&cur&&cur.width===f.width&&cur.height===f.height)return;
+ if(!f&&!previous.some(x=>x.type==='usbResolution'))return;
+ resolutionApplying.add(id);
+ try{
+  let matched=!!f;
+  if(f){
+   try{await window.hardwareResolution.apply(track,f.width,f.height);await new Promise(r=>setTimeout(r,250));}catch(e){}
+   const now=window.hardwareResolution.current(track);
+   matched=!!now&&Math.abs(now.width-f.width)<=8&&Math.abs(now.height-f.height)<=8;
+  }
+  if(!matched)throw Error('reopen');
+ }catch(e){
+  const old=cameraCaptures?.get(id);if(old)discardCameraCapture(id,old);
+  try{await openCameraInput(id);applyScene();}catch(err){document.getElementById('video-message').textContent='Camera resolution: '+(err.message||err);}
+ }finally{resolutionApplying.delete(id);}
+}
 async function openCameraInput(id){
  if(!id||!cameraIds().includes(id))throw Error('Camera is not registered in Video Devices.');
  if(window.wirelessCameras?.is(id))return {stream:window.wirelessCameras.video(id)?.srcObject||null};
@@ -3002,7 +3027,14 @@ async function openCameraInput(id){
  const valid=()=>cameraCaptures.get(id)===entry&&cameraIds().includes(id);
  entry.promise=(async()=>{
  const t=cameraStream?.getVideoTracks()[0];
- entry.stream=t?.getSettings().deviceId===id&&t.readyState==='live'?cameraStream:await window.cameraLifecycle.acquire(()=>navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:id},zoom:true},audio:false}),valid);
+ const res=deviceResolutionEffect(id);
+ const openFresh=async()=>{
+  const base={deviceId:{exact:id},zoom:true};
+  if(!res)return navigator.mediaDevices.getUserMedia({video:base,audio:false});
+  try{return await navigator.mediaDevices.getUserMedia({video:{...base,width:{exact:res.width},height:{exact:res.height}},audio:false});}
+  catch(e){return navigator.mediaDevices.getUserMedia({video:{...base,width:{ideal:res.width},height:{ideal:res.height}},audio:false});}
+ };
+ entry.stream=t?.getSettings().deviceId===id&&t.readyState==='live'?cameraStream:await window.cameraLifecycle.acquire(openFresh,valid);
  if(!valid())throw Error('Camera was removed');
  for(const track of entry.stream.getVideoTracks())track.addEventListener('ended',()=>{if(cameraCaptures.get(id)===entry){discardCameraCapture(id,entry);cameraFailedAt=0;scheduleVideoRecovery();applyScene();}},{once:true});
  const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=entry.stream;entry.video=v;await window.cameraLifecycle.timeout(v.play(),5000);
