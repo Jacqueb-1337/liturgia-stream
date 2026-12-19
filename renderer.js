@@ -1826,6 +1826,7 @@ document.getElementById('save-quality').addEventListener('click', async () => {
 let outputActive = false;
 const LOCAL_RECORDING_ID='__local-recording';let recordingActive=false,recordingBusy=false,recordingFile='';
 let userStoppingOutput = false;
+let pendingStreamError = '';
 let applyingStreamSettings = false;
 let outputAudioContext = null;
 let outputSilentSource = null;
@@ -1946,6 +1947,8 @@ async function startOutputRecorderInner(generation) {
   if (outputMediaRecorder && outputMediaRecorder.state === 'recording') return;
   const scene = liveSceneSnapshot || confirmedScene();
   if (!scene) throw new Error('Choose a scene before going live.');
+  // Missing or unavailable cameras are best-effort: keep streaming the other
+  // scene sources instead of aborting the whole broadcast.
   if(sceneHasSource(scene,'camera'))await syncSceneCameras(scene,true);
   if(generation!==recorderGeneration||!outputActive||userStoppingOutput)return;
   // A Worship receiver can load its first frame after the output starts.
@@ -2157,6 +2160,7 @@ async function toggleDestination(id) {
   }
   try {
     if(id==='restream-account' && restreamPreflight([id]) && !(await confirmAction('Start Restream?'+restreamPreflight([id]),'Connect')))return;
+    pendingStreamError = '';
     const config = await checkLiveReadiness();
     if(!outputActive)currentOutputConfig = { ...currentOutputConfig, ...(config.output || {}) };
     if (!outputActive) applySceneChangesLive(confirmedScene());
@@ -2170,7 +2174,7 @@ async function toggleDestination(id) {
   } catch (error) {
     destinationStates.set(id, 'offline');
     if (!recordingActive&&![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
-    destinationStatus.textContent = error.message;
+    destinationStatus.textContent = errorMessage(error);
     renderDestinationCards();
   }
 }
@@ -2211,7 +2215,8 @@ async function handleOutputStatus(status) {
       await outputReconnectPreparation;
       if (outputActive && !userStoppingOutput) await startOutputRecorder();
     } catch (error) {
-      streamStatusDetail.textContent = error.message;
+      pendingStreamError = errorMessage(error, 'Unable to start the local video encoder. Check the selected devices.');
+      streamStatusDetail.textContent = pendingStreamError;
       await stopLiveStream();
     }
     streamStatusLabel.textContent = 'Connecting…';
@@ -2255,7 +2260,8 @@ async function handleOutputStatus(status) {
     streamElapsed.textContent = 'Duration 00:00:00';
     largeStatusDot.classList.remove('live');
     streamStatusLabel.textContent = 'Not streaming';
-    streamStatusDetail.textContent = 'Your settings are saved for next time.';
+    streamStatusDetail.textContent = pendingStreamError || 'Your settings are saved for next time.';
+    pendingStreamError = '';
     destinationStates.clear();
     renderDestinationCards();
     goLiveButton.disabled = false;
@@ -2390,6 +2396,7 @@ async function toggleBroadcast({expectedStop,confirm=confirmAction,remote=false}
   const ids = proposed;
   if(!ids.length){if(remote)throw Error('No streaming destinations configured');return;}
   if (!(await confirm('Connect ' + ids.length + ' outgoing feed(s)?' + restreamPreflight(ids), 'Connect selected'))) return;
+  pendingStreamError = '';
   goLiveButton.disabled = true;
   try {
     if(!outputActive)currentOutputConfig = { ...currentOutputConfig, ...(config.output || {}) };
@@ -2400,7 +2407,7 @@ async function toggleBroadcast({expectedStop,confirm=confirmAction,remote=false}
     if (outputActive && !userStoppingOutput) await startOutputRecorder();
     renderLiveDestinations();
   } catch (error) {
-    streamStatusDetail.textContent = error.message;
+    streamStatusDetail.textContent = errorMessage(error, 'Unable to start streaming.');
     for (const d of remaining) destinationStates.set(d.id, 'offline');
     if (!recordingActive&&![...destinationStates.values()].some(s => s !== 'offline')) outputActive = false;
     renderDestinationCards();
@@ -3045,11 +3052,35 @@ async function openCameraInput(id){
  return entry.promise;
 }
 var cameraFailedAt;
-async function syncSceneCameras(scene,strict=false){
- if(!sceneHasSource(scene,'camera'))return;
+function errorMessage(error,fallback='Unexpected error.'){
+ const detail=String(error?.message||'').trim();
+ return detail||String(error?.name||'').trim()||fallback;
+}
+function cameraErrorMessage(error){
+ const name=String(error?.name||''),detail=String(error?.message||'').trim();
+ if(name==='OverconstrainedError'||name==='NotFoundError'||name==='DevicesNotFoundError')return 'Selected camera was not found. Connect it or choose another camera on Video Devices.';
+ if(name==='NotAllowedError'||name==='SecurityError')return 'Camera permission was denied. Choose another camera on Video Devices or allow camera access.';
+ if(name==='NotReadableError'||name==='AbortError')return detail||'Camera is busy or could not start.';
+ if(name==='TimeoutError')return detail||'Camera did not respond.';
+ return detail||(name?name+': camera unavailable.':'Camera unavailable.');
+}
+async function syncSceneCameras(scene,force=false){
+ if(!sceneHasSource(scene,'camera'))return true;
  const ids=scene.custom?scene.layers.filter(l=>l.visible&&l.type==='camera').map(l=>l.deviceId||selectedDevices.cameraId||cameraIds()[0]):[selectedDevices.cameraId];
- if(!strict&&cameraFailedAt&&Date.now()-cameraFailedAt<3000)return;
- try{await Promise.all([...new Set(ids)].filter(id=>cameraIds().includes(id)).map(openCameraInput));}catch(e){cameraFailedAt=Date.now();if(strict)throw e;document.getElementById('video-message').textContent=e.message;}
+ if(!force&&cameraFailedAt&&Date.now()-cameraFailedAt<3000)return false;
+ try{
+  await Promise.all([...new Set(ids)].filter(id=>cameraIds().includes(id)).map(openCameraInput));
+  cameraFailedAt=0;
+  const notice=document.getElementById('video-message');
+  if(notice?.textContent?.startsWith('Camera unavailable:'))notice.textContent='';
+  return true;
+ }catch(e){
+  cameraFailedAt=Date.now();
+  const message='Camera unavailable: '+cameraErrorMessage(e);
+  document.getElementById('video-message').textContent=message;
+  console.warn('[Stream camera]',message,e?.name||'');
+  return false;
+ }
 }
 function renderLayerCameraDevice(layer){
  const panel=document.getElementById('layer-camera-settings'),select=document.getElementById('layer-camera-device');
