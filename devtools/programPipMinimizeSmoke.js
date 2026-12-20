@@ -1,0 +1,21 @@
+const {app,BrowserWindow}=require('electron'),a=require('assert/strict'),fs=require('fs'),path=require('path'),os=require('os');
+app.setPath('userData',fs.mkdtempSync(path.join(os.tmpdir(),'pip-minimize-')));
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+app.whenReady().then(async()=>{
+const w=new BrowserWindow({show:true,width:1000,height:800,webPreferences:{backgroundThrottling:false}});
+await w.loadURL('data:text/html,'+encodeURIComponent(`<style>:root{--stream-aspect:16/9}#page-live .preview-frame{width:350px;height:197px}.large-dot.live{}</style><div id="page-live"><div class="preview-frame"><canvas id="program-preview"></canvas></div></div><button id="go-live">Go Live</button><button id="apply-scene-live" hidden>Apply</button><span id="stream-status-label">Not streaming</span><span id="preview-state">Ready</span><span id="stream-status"><i class="large-dot"></i></span>`));
+const run=s=>w.webContents.executeJavaScript(s);
+await run(fs.readFileSync(path.join(__dirname,'../programPip.js'),'utf8')+';true');
+const state=()=>run('programPip.state()');
+await run('programPip.syncPage(false)');await wait(350);
+let s=await state();a.equal(s.mode,'floating');a.equal(s.minimized,false);
+await run("document.querySelector('#program-pip .pip-minimize').click()");await wait(350);
+s=await state();a.equal(s.mode,'floating');a.equal(s.minimized,true);a.equal(s.preferMinimized,true);
+await run('programPip.syncPage(true)');await wait(1600);
+s=await state();a.equal(s.mode,'home');a.equal(s.minimized,false);a.equal(s.preferMinimized,true,'minimize preference survives Live tab visit');
+await run('programPip.syncPage(false)');await wait(1300);
+s=await state();a.equal(s.mode,'floating');a.equal(s.minimized,true,'leaving Live restores minimized circle');
+await run("document.querySelector('#program-pip .pip-grab').click()");await wait(450);
+s=await state();a.equal(s.minimized,false);a.equal(s.preferMinimized,false);
+console.log('PASS live preview minimize state persists across tabs');app.exit(0);
+}).catch(e=>{console.error(e);app.exit(1)});
