@@ -908,8 +908,6 @@ function renderSceneAudioSources(scene=currentScene()){
  const actions=document.createElement('div');actions.className='source-actions';actions.inert=editing;
  const control=(icon,title,callback)=>{const b=document.createElement('button');b.type='button';b.className='button secondary';b.title=title;b.setAttribute('aria-label',title+' '+name.textContent);b.innerHTML='<i aria-hidden="true" class="'+icon+'"></i>';b.onclick=callback;b.style.setProperty('--action-index',actions.children.length);actions.append(b);};
  control('fa-solid fa-circle-info','Audio properties',()=>openSceneAudioInspector(scene,r.id,name.textContent)); control(r.muted?'fa-solid fa-volume-xmark':'fa-solid fa-volume-high',r.muted?'Unmute':'Mute',()=>edit(r.id,'mute'));
- const move=delta=>{if(currentScene()!==scene)return;const next=window.sceneAudio.sources(scene),i=next.findIndex(x=>x.id===r.id),j=i+delta;if(j<0||j>=next.length)return;[next[i],next[j]]=[next[j],next[i]];applySceneAudioEdit(scene,next);};
- control('fa-solid fa-arrow-up','Move up',()=>move(-1));control('fa-solid fa-arrow-down','Move down',()=>move(1));
  const trash=document.createElement('button');trash.type='button';trash.className='source-trash button';trash.title='Remove '+name.textContent;trash.setAttribute('aria-label',trash.title);trash.innerHTML='<i class="fa-solid fa-trash-can" aria-hidden="true"></i>';trash.inert=!editing;
  trash.onclick=()=>{if(currentScene()!==scene)return;cancelSourceDrag();const before=new Map([...list.children].map(r=>[r.dataset.layerId,r.getBoundingClientRect().top]));const ghost=reducedSourceMotion()?null:sourceGhost(row);edit(r.id,'remove');if(ghost){sourceFlip(before,[...list.children]);ghost.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.92)'}],{duration:230,fill:'forwards'}).finished.catch(()=>{}).finally(()=>ghost.remove());}};
  row.append(name,actions,trash);list.append(row);
@@ -1014,19 +1012,6 @@ function renderCustomEditor() {
     }
     control(layer.visible ? 'fa-solid fa-eye' : 'fa-solid fa-eye-slash', layer.visible ? 'Hide source' : 'Show source', () => {
       layer.visible = !layer.visible; renderCustomEditor(); applyScene(); persistScenes();
-    });
-    control(layer.locked ? 'fa-solid fa-lock' : 'fa-solid fa-lock-open', 'Lock or unlock', () => {
-      layer.locked = !layer.locked; renderCustomEditor(); persistScenes();
-    });
-    control('fa-solid fa-arrow-up', 'Move forward', () => {
-      if (index === scene.layers.length - 1) return;
-      [scene.layers[index], scene.layers[index + 1]] = [scene.layers[index + 1], scene.layers[index]];
-      renderCustomEditor(); persistScenes();
-    });
-    control('fa-solid fa-arrow-down', 'Move backward', () => {
-      if (index === 0) return;
-      [scene.layers[index], scene.layers[index - 1]] = [scene.layers[index - 1], scene.layers[index]];
-      renderCustomEditor(); persistScenes();
     });
     const trash=document.createElement('button');trash.type='button';trash.className='source-trash button';trash.title='Remove '+layer.name;trash.setAttribute('aria-label',trash.title);trash.innerHTML='<i class="fa-solid fa-trash-can"></i>';trash.inert=!editing;
     trash.onclick=()=>{
