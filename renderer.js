@@ -879,6 +879,7 @@ function applySceneAudioEdit(scene,rows){
  void persistScenes(true);renderSceneAudioSources(scene);
 }
 function inspectorAnchor(list,id,title){return ()=>[...document.getElementById(list).children].find(row=>row.dataset.layerId===id)?.querySelector('button[title='+JSON.stringify(title)+']');}
+function inspectorVisualRestore(scene,layerId){return ()=>{if(currentScene()!==scene||!scene.layers.some(layer=>layer.id===layerId))return false;selectedLayerId=layerId;renderCustomEditor();return true;};}
 function openSceneAudioInspector(scene,id,name){
  if(currentScene()!==scene)return;
  const master=id===window.sceneAudio.MASTER;
@@ -899,7 +900,7 @@ function openSceneAudioInspector(scene,id,name){
 }
 function renderSceneAudioSources(scene=currentScene()){
  const list=document.getElementById('scene-audio-list'),add=document.getElementById('scene-audio-add');if(!list||!scene)return;
- const inputs=audioInputs(),rows=window.sceneAudio.sources(scene),editing=list.classList.contains('source-editing');if(currentScene()===scene)window.sourceInspector.sync(scene.id,selectedLayer(),rows);
+ const inputs=audioInputs(),rows=window.sceneAudio.sources(scene),editing=list.classList.contains('source-editing');if(currentScene()===scene)window.sourceInspector.sync(scene.id,selectedLayer(),rows,scene.layers);
  list.replaceChildren();
  const edit=(id,action)=>{if(currentScene()===scene)applySceneAudioEdit(scene,window.sceneAudio.edit(scene,inputs,id,action));};
  for(const r of rows){
@@ -1005,7 +1006,7 @@ function renderCustomEditor() {
       button.onclick = callback;
       button.style.setProperty('--action-index',actions.children.length);actions.append(button);
     };
-    row.append(select); control('fa-solid fa-circle-info','Source properties',()=>{if(currentScene()!==scene)return;selectedLayerId=layer.id;renderCustomEditor();window.sourceInspector.showVisual(scene.id,layer.id,layer.name,inspectorAnchor('layer-list',layer.id,'Source properties'));});
+    row.append(select); control('fa-solid fa-circle-info','Source properties',()=>{if(currentScene()!==scene)return;selectedLayerId=layer.id;renderCustomEditor();window.sourceInspector.showVisual(scene.id,layer.id,layer.name,inspectorAnchor('layer-list',layer.id,'Source properties'),inspectorVisualRestore(scene,layer.id));});
     if (layer.type === 'program') {
       control('fa-solid fa-pen-to-square', 'Edit Worship display styles and layout', () => { void editProgramLayer(layer.id); });
       control('fa-solid fa-gear', 'Configure source when Worship disconnects', () => editOfflineProgramLayer(layer.id));
@@ -1031,7 +1032,7 @@ function renderCustomEditor() {
     row.append(actions,trash);layerList.append(row);
   }
   const layer = selectedLayer();
-  window.sourceInspector.sync(scene.id,layer,window.sceneAudio.sources(scene));layerProperties.hidden = !layer || !window.sourceInspector.isVisual();renderWidgetEditor(layer);
+  window.sourceInspector.sync(scene.id,layer,window.sceneAudio.sources(scene),scene.layers);layerProperties.hidden = !layer || !window.sourceInspector.isVisual();renderWidgetEditor(layer);
   customEditor.classList.remove('program-source-selected');
   worshipStyleController.setLayer(null);
   if (layer) {
@@ -1266,7 +1267,7 @@ document.getElementById('layer-more-properties').onclick=e=>window.openSourceCon
 function showLayerMenu(event) {
  const layer=selectedLayer(),scene=currentScene();if(!layer||!scene)return;
  const action=a=>{if(currentScene()!==scene||selectedLayer()!==layer)return;
-  if(a==='edit'){if(layer.type==='program')void editProgramLayer(layer.id);else window.sourceInspector.showVisual(scene.id,layer.id,layer.name,inspectorAnchor('layer-list',layer.id,'Source properties'));}
+  if(a==='edit'){if(layer.type==='program')void editProgramLayer(layer.id);else window.sourceInspector.showVisual(scene.id,layer.id,layer.name,inspectorAnchor('layer-list',layer.id,'Source properties'),inspectorVisualRestore(scene,layer.id));}
   if(a==='opacity')openLayerLayoutMenu(event,'opacity');
   if(a==='layout')openLayerLayoutMenu(event,'layout');
   if(a==='duplicate')duplicateSelectedLayer();

@@ -19,18 +19,30 @@ describe('floating inspector geometry',()=>{
   }
   expect(I.fit({x:950,y:750,w:600,h:650},320,240)).toEqual({x:8,y:8,w:304,h:224});
  });
- test('inspector has only the Done control after removing minimize',()=>{
+ test('inspector has minimize and Done controls plus a circular info badge',()=>{
   const source=fs.readFileSync(path.join(__dirname,'../sourceInspector.js'),'utf8');
-  expect(source).not.toContain('fa-minus');
-  expect(source).not.toContain('collapse(');
-  expect(source).toContain("button('fa-check','Done')");
+  const css=fs.readFileSync(path.join(__dirname,'../styles.css'),'utf8');
+  expect(source).toContain("button('fa-minus','Minimize properties'");
+  expect(source).toContain("button('fa-check','Done'");
+  expect(source).toContain("badge.className='inspector-badge'");
+  expect(source).toContain('fa-info');
+  expect(css).toMatch(/\.source-inspector\.minimized\{[^}]*border-radius:50%/);
+  expect(css).toMatch(/\.source-inspector\.minimized \.inspector-badge\{display:flex\}/);
+ });
+ test('inspector keeps multiple panels with independent circles',()=>{
+  const source=fs.readFileSync(path.join(__dirname,'../sourceInspector.js'),'utf8');
+  expect(source).toContain("const panels=new Map()");
+  expect(source).toContain('function minimizeRecord(');
+  expect(source).toContain('function expandRecord(');
+  expect(source).toContain('function freeCircleSpot(');
+  expect(source).toContain('function closePanel(');
  });
  test('menus opened inside the source inspector stack above its layer',()=>{
   const menu=fs.readFileSync(path.join(__dirname,'../sourceAddMenu.js'),'utf8');
   const css=fs.readFileSync(path.join(__dirname,'../styles.css'),'utf8');
-  const inspectorZ=Number(/#source-inspector\{[^}]*z-index:(\d+)/.exec(css)[1]);
+  const inspectorZ=Number(/\.source-inspector\{[^}]*z-index:(\d+)/.exec(css)[1]);
   const base=Number(/\(Number\(getComputedStyle\(inspector\)\.zIndex\)\|\|(\d+)\)\+100/.exec(menu)[1]);
-  expect(menu).toContain("anchor.closest('#source-inspector')");
+  expect(menu).toContain("anchor.closest('.source-inspector')");
   expect(menu).toMatch(/function show\([^)]*\)\{\s*if\(phase!=='closed'\)return;[\s\S]*?stackMenu\(\)/);
   expect(base+100).toBeGreaterThan(inspectorZ);
  });
