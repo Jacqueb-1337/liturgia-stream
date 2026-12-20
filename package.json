@@ -1,6 +1,6 @@
 {
   "name": "liturgia-stream",
-  "version": "0.1.35",
+  "version": "0.1.36",
   "private": false,
   "description": "Liturgia Worship streaming companion",
   "main": "main.js",
