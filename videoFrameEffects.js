@@ -79,7 +79,7 @@ function process(id,source,chain,force=false,target=null){
  const scale=Math.min(1,1920/w,1080/h);let width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));
  let input=source,dest=s.a;const active=new Set();let delayCount=0;
  try{
- for(const f of chain){if(!api.active(f))continue;if(f.type==='crop'&&f.mode!=='mask'&&targetRatio>0){width=Math.max(1,Math.round(Math.min(1920,1080*targetRatio,Math.max(w,h*targetRatio))));height=Math.max(1,Math.round(width/targetRatio));}resize(dest,width,height);const n=f.value/100,c=dest.getContext('2d');c.clearRect(0,0,width,height);
+ for(const f of chain){if(!api.active(f))continue;if(f.type==='crop'&&f.mode!=='mask'&&targetRatio>0){const scale=Math.min(1,1920/w,1080/h),maxW=Math.max(1,Math.round(w*scale)),maxH=Math.max(1,Math.round(h*scale));if(maxW/maxH>targetRatio){width=Math.max(1,Math.round(maxH*targetRatio));height=maxH;}else{width=maxW;height=Math.max(1,Math.round(maxW/targetRatio));}}resize(dest,width,height);const n=f.value/100,c=dest.getContext('2d');c.clearRect(0,0,width,height);
  let e=s.effects.get(f.id);if(!e){e={};s.effects.set(f.id,e);}active.add(f.id);
  const basic=api.types[f.type][7];if(basic){c.filter=api.filter([f]);c.drawImage(input,0,0,width,height);c.filter='none';}
  else switch(f.type){

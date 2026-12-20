@@ -6,7 +6,7 @@ let running=false,cancelled=false,recommended=null,stageAnimation=null,validatio
 const delay=ms=>new Promise(r=>setTimeout(r,ms)),check=()=>{if(cancelled)throw Error('Benchmark cancelled.');};
 function log(text){const item=document.createElement('p');item.textContent=text;report.append(item);$('benchmark-detail-count').textContent=String(++detailCount);if($('benchmark-details').open)report.scrollTop=report.scrollHeight;}
 const fmt=(n,places=1)=>Number.isFinite(n)?n.toFixed(places):'Unavailable';
-function encoderLabel(id){return ({h264_nvenc:'NVIDIA NVENC',h264_amf:'AMD AMF',h264_qsv:'Intel Quick Sync',libx264:'Software (x264)'})[id]||id;}
+function encoderLabel(id){return ({browser_h264:'Browser H.264/AAC',h264_nvenc:'NVIDIA NVENC',h264_amf:'AMD AMF',h264_qsv:'Intel Quick Sync',libx264:'Software (x264)'})[id]||id;}
 function describe(p){return p.width+' × '+p.height+' · '+p.fps+' FPS · '+p.videoBitrateKbps+' kbps · '+encoderLabel(p.encoderPreference);}
 function setProgress(value){progress.value=value;$('benchmark-percent').textContent=Math.round(value)+'%';}
 function setStage(stage){stageAnimation?.cancel();stageAnimation=null;const names={setup:'setup',running:'running',summary:'summary'};dialog.dataset.stage=stage;for(const key of Object.keys(names))$('benchmark-'+key).hidden=key!==stage;$('benchmark-stage-label').textContent=({setup:1,running:2,summary:3})[stage]+' / 3';$('benchmark-details').hidden=stage==='setup';$('benchmark-details').open=false;start.hidden=stage==='running';start.textContent=stage==='summary'?'Run again':'Run benchmark';$('benchmark-footer-note').textContent=stage==='running'?'Testing locally.':'Your settings won’t change until applied.';const view=$('benchmark-'+stage);dialog.querySelector('.benchmark-body').scrollTop=0;if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&window.anime?.animate){window.streamMotion?.resumeVisibleMotion();stageAnimation=window.anime.animate(view,{opacity:[0,1],translateY:[6,0],duration:180,ease:'out(3)'});}if(stage==='running')cancel.focus({preventScroll:true});else if(stage==='summary')(!apply.hidden?apply:start).focus({preventScroll:true});}
@@ -26,8 +26,9 @@ async function trial(profile,feeds,seconds,scene){
   function paint(){const size=logicalSize();ctx.save();ctx.setTransform(canvas.width/size.width,0,0,canvas.height/size.height,0,0);try{paintSceneContent(ctx,scene,size.width,size.height);}finally{ctx.restore();}track.requestFrame?.();frames++;}
   paint();
   const stream=new MediaStream([...video.getVideoTracks(),...dest.stream.getAudioTracks()]);
-  const mimeType=MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')?'video/webm;codecs=vp8,opus':'video/webm';
-  recorder=new MediaRecorder(stream,{mimeType,videoBitsPerSecond:Math.max(2500000,profile.videoBitrateKbps*1000),audioBitsPerSecond:128000});
+  const direct=profile.encoderPreference==='browser_h264';
+  const mimeType=direct?'video/mp4;codecs=avc1.420028,mp4a.40.2':MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')?'video/webm;codecs=vp8,opus':'video/webm';
+  recorder=new MediaRecorder(stream,{mimeType,videoBitsPerSecond:direct?profile.videoBitrateKbps*1000:Math.max(2500000,profile.videoBitrateKbps*1000),audioBitsPerSecond:128000,...(direct?{videoKeyFrameIntervalDuration:1000}:{})});
   recorder.ondataavailable=e=>{if(!e.data.size||cancelled||failed)return;if(queued>40){failed=true;return;}queued++;queue=queue.then(async()=>{if(!cancelled&&!failed){const bytes=await e.data.arrayBuffer();if(!await api.benchmarkChunk(bytes))failed=true;}}).catch(()=>{failed=true;}).finally(()=>queued--);};
   recorder.onerror=()=>{failed=true;};recorder.start(100);timer=setInterval(()=>{try{paint();}catch{failed=true;}},1000/profile.fps);
   // Allow initial WebM probing and each independent publisher to settle.
@@ -58,7 +59,7 @@ $('open-benchmark').onclick=show;
 cancel.onclick=()=>{if(running){cancelled=true;cancel.disabled=true;message.textContent='Stopping benchmark…';void api.benchmarkFinish().catch(()=>{});}else window.streamMotion.closeDialog(dialog);};
 document.addEventListener('cancel',e=>{if(e.target===dialog&&running){e.preventDefault();e.stopImmediatePropagation();cancel.click();}},true);
 start.onclick=async()=>{
- if(running||outputActive)return;if(dialog.dataset.stage==='summary'){recommended=null;apply.hidden=true;message.textContent='';setStage('setup');return;}running=true;cancelled=false;recommended=null;apply.hidden=true;start.disabled=true;cancel.disabled=false;cancel.textContent='Cancel';prepareRun();
+ if(running||outputActive)return;if(dialog.dataset.stage==='summary'){recommended=null;apply.hidden=true;message.textContent='';setStage('setup');return;}running=true;cancelled=false;recommended=null;apply.hidden=true;start.disabled=true;cancel.disabled=false;cancel.textContent='Cancel';window.__liturgiaBenchmarkRunning=true;prepareRun();
  let began=false;
  try{
   await api.benchmarkBegin();began=true;check();
@@ -75,7 +76,8 @@ start.onclick=async()=>{
    else log('Upload measurement unavailable: '+measured.error+'. Using '+(uploadMbps?'entered bandwidth':'connection-quality estimate')+'.');
   }
   const networkBudget=plan.budget({uploadMbps,network:prefs.network,feeds});log(feeds+' independent publisher(s) · '+(uploadMbps?'Measured or entered':'Estimated')+' bandwidth budget '+networkBudget.videoKbps+' kbps per feed.');
-  const profiles=plan.candidates({output:config.output,encoders:(runtime.gpuOptions||[]).map(e=>e.id),networkBudget,...prefs});
+  const encoders=(runtime.gpuOptions||[]).map(e=>e.id);if(MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.420028,mp4a.40.2'))encoders.unshift('browser_h264');
+  const profiles=plan.candidates({output:config.output,encoders,networkBudget,...prefs});
   if(!profiles.length)throw Error('No available encoder or insufficient bandwidth for the minimum quality.');
   const passes=[];
   for(let i=0;i<profiles.length;i++){
@@ -87,7 +89,7 @@ start.onclick=async()=>{
   setProgress(100);message.textContent=recommended?'Optimized settings validated. Apply to save for your next stream.':'No stable profile met your preferences. Existing settings unchanged.';
   apply.hidden=!recommended;
  }catch(e){message.textContent=cancelled?'Benchmark cancelled. Existing settings unchanged.':e.message;}
- finally{if(began)await api.benchmarkFinish().catch(()=>{});running=false;start.disabled=false;cancel.disabled=false;cancel.textContent='Close';showSummary();}
+ finally{window.__liturgiaBenchmarkRunning=false;if(began)await api.benchmarkFinish().catch(()=>{});running=false;start.disabled=false;cancel.disabled=false;cancel.textContent='Close';showSummary();}
 };
 apply.onclick=async()=>{if(running||!recommended||outputActive)return;apply.disabled=true;try{const saved=await api.saveQuality(recommended);syncFormatFields(saved);$('output-preset').value=Object.entries(presetOutput).find(([,p])=>p.width===saved.width&&p.height===saved.height&&p.fps===saved.fps)?.[0]||'custom';$('video-bitrate').value=saved.videoBitrateKbps;$('audio-bitrate').value=saved.audioBitrateKbps;$('encoder-gpu').value=saved.encoderPreference;setCanvasFormat(saved);renderScenes();await persistScenes();message.textContent='Optimized quality saved.';apply.hidden=true;}catch(e){message.textContent=e.message;}finally{apply.disabled=false;}};
 dialog.addEventListener('close',()=>{stageAnimation?.cancel();stageAnimation=null;});

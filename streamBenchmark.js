@@ -4,10 +4,11 @@ const {MultiOutputManager}=require('./multiOutputManager');
 const {createResourceSampler}=require('./diagnostics');
 const {createProcessSampler}=require('./processDiagnostics');
 const {createHardwareSampler}=require('./hardwareDiagnostics');
-const allowed=new Set(['libx264','h264_amf','h264_nvenc','h264_qsv']);
+const {directEligible}=require('./streamBenchmarkPlan');
+const allowed=new Set(['browser_h264','libx264','h264_amf','h264_nvenc','h264_qsv']);
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 function validate(output,feeds){
- if(!output||!allowed.has(output.encoderPreference)||![output.width,output.height].every(n=>Number.isInteger(n)&&n>=160&&n<=3840&&n%2===0)||!Number.isInteger(output.fps)||output.fps<5||output.fps>60||!Number.isInteger(output.videoBitrateKbps)||output.videoBitrateKbps<1000||output.videoBitrateKbps>20000||!Number.isInteger(feeds)||feeds<1||feeds>8)throw Error('Invalid benchmark profile.');
+ if(!output||!allowed.has(output.encoderPreference)||(output.encoderPreference==='browser_h264'&&!directEligible(output))||![output.width,output.height].every(n=>Number.isInteger(n)&&n>=160&&n<=3840&&n%2===0)||!Number.isInteger(output.fps)||output.fps<5||output.fps>60||!Number.isInteger(output.videoBitrateKbps)||output.videoBitrateKbps<1000||output.videoBitrateKbps>20000||!Number.isInteger(feeds)||feeds<1||feeds>8)throw Error('Invalid benchmark profile.');
  return {width:output.width,height:output.height,fps:output.fps,videoBitrateKbps:output.videoBitrateKbps,audioBitrateKbps:128,audioSampleRate:48000,encoderPreference:output.encoderPreference};
 }
 async function loopbackSink(){
@@ -54,7 +55,7 @@ class BenchmarkSession{
   try{
    const runtime=await this.getRuntime();
    if(this.trial!==trial||!this.active||trial.closing)throw Error('Benchmark cancelled.');
-   if(!runtime.supported?.some(e=>e.id===config.encoderPreference))throw Error('Encoder is unavailable.');
+   if(config.encoderPreference!=='browser_h264'&&!runtime.supported?.some(e=>e.id===config.encoderPreference))throw Error('Encoder is unavailable.');
    for(let i=0;i<feeds;i++){
     const sink=await loopbackSink();if(this.trial!==trial||!this.active||trial.closing){await sink.close();throw Error('Benchmark cancelled.');}trial.sinks.push(sink);
    }

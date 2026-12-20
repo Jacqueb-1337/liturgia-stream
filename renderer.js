@@ -426,14 +426,15 @@ function paintOperatorPreview(canvas,context,scene){
 function drawPreview() {
   const scene=currentScene(),now=performance.now();
   const scrolling=scenesPage.classList.contains('active')&&now<sceneScrollUntil;
-  const period=1000/Math.min(scrolling?12:30,Math.max(5,sceneFormat?.fps||30));
+  const encodingBusy=!!outputActive||!!window.__liturgiaBenchmarkRunning;
+  const period=1000/Math.min(scrolling||encodingBusy?12:30,Math.max(5,sceneFormat?.fps||30));
   if(now-lastOperatorPreviewPaint>=period){
     lastOperatorPreviewPaint=now-((now-lastOperatorPreviewPaint)%period);
     paintOperatorPreview(preview,previewContext,programScene());
     if(scene?.custom&&!customEditor.hidden&&editorCanvas.getClientRects().length)paintOperatorPreview(editorCanvas,editorContext,scene);
   }
   if(!outputActive)restreamComment=null;
-  if (!scrolling&&scenesPage.classList.contains('active')&&now-thumbnailLastDraw>500) {
+  if (!encodingBusy&&!scrolling&&scenesPage.classList.contains('active')&&now-thumbnailLastDraw>500) {
     thumbnailLastDraw = now;
     for (const item of scenes) {
       const thumbnail = sceneThumbnailCanvases.get(item.id);

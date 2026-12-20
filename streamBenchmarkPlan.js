@@ -7,8 +7,13 @@ function budget({uploadMbps,network='medium',feeds=1,audio=128}){
  const fraction={low:.45,medium:.6,high:.7}[network]||.6;
  return {videoKbps:Math.max(0,Math.floor((mbps*1000*fraction/Math.max(1,feeds)/1.08-audio)/100)*100),measured:known,uploadMbps:mbps};
 }
+function directEligible(profile){
+ return !!profile&&profile.width<=1920&&profile.height<=1920&&profile.width*profile.height<=2073600&&profile.fps<=30&&Number(profile.audioSampleRate||48000)===48000;
+}
 function candidates({output,encoders,networkBudget,quality='balanced',cpu='balanced',ram='balanced'}){
- const enc=[...new Set(encoders)].filter(x=>['h264_amf','h264_nvenc','h264_qsv','libx264'].includes(x));
+ const preferred=['browser_h264','h264_nvenc','h264_qsv','h264_amf','libx264'];
+ const supplied=[...new Set(encoders||[])];
+ const enc=preferred.filter(x=>supplied.includes(x));
  const aspect=output.width/output.height,major=Math.max(output.width,output.height);
  const sizes=[...new Set([Math.min(major,1920),1280,960,854].filter(n=>n<=major))].sort((a,b)=>b-a);
  const even=n=>Math.max(160,Math.round(n/2)*2),fps=Math.min(60,Math.max(15,output.fps||30)),profiles=[];
@@ -22,7 +27,7 @@ function candidates({output,encoders,networkBudget,quality='balanced',cpu='balan
    profiles.push({width,height,fps:rate,videoBitrateKbps:video,audioBitrateKbps:128,audioSampleRate:48000,renderingGpuPreference:output.renderingGpuPreference||'system'});
   }
  }
- const list=[];const add=(p,e)=>{if(!p||!e)return;const v={...p,encoderPreference:e};if(!list.some(x=>JSON.stringify(x)===JSON.stringify(v)))list.push(v);};
+ const list=[];const add=(p,e)=>{if(!p||!e)return;if(e==='browser_h264'&&!directEligible(p))return;const v={...p,encoderPreference:e};if(!list.some(x=>JSON.stringify(x)===JSON.stringify(v)))list.push(v);};
  const best=profiles[0];for(const e of enc)add(best,e);
  const fallback=profiles.find(p=>Math.max(p.width,p.height)<=1280&&p.fps<=30);
  for(const e of enc)add(fallback,e);
@@ -55,5 +60,5 @@ function evaluate(samples,profile,prefs={}){
  const score=quality*weight-(cpu??100)*(prefs.cpu==='low'?.8:.25)-(appRam??1024)*(prefs.ram==='low'?.035:.009)-(gpu??0)*.04;
  return {stable:reasons.length===0,score,reasons,cpu,ram,appRam,gpu,render,encoded,drops,dups,maxQueue};
 }
-return {budget,candidates,evaluate};
+return {budget,directEligible,candidates,evaluate};
 });

@@ -1,4 +1,4 @@
-const {budget,candidates,evaluate}=require('../streamBenchmarkPlan');
+const {budget,directEligible,candidates,evaluate}=require('../streamBenchmarkPlan');
 const output={width:1920,height:1080,fps:30};
 const profile={width:1280,height:720,fps:30,videoBitrateKbps:3000};
 const good={cpu:35,ramFraction:.4,appRamMiB:600,gpu:20,renderFps:30,encoderFps:30,dropped:0,duplicated:0,queueBytes:3000,publishersHealthy:true,restarted:false};
@@ -6,3 +6,17 @@ test('multiple outgoing feeds share a conservative upload budget',()=>{expect(bu
 test('candidate profiles stay within the network budget and supported encoders',()=>{const networkBudget=budget({uploadMbps:8,feeds:2});const profiles=candidates({output,encoders:['libx264','unsupported'],networkBudget});expect(profiles.length).toBeGreaterThan(1);for(const p of profiles){expect(p.videoBitrateKbps).toBeLessThanOrEqual(networkBudget.videoKbps);expect(p.encoderPreference).toBe('libx264');expect(p.width%2).toBe(0);expect(p.height%2).toBe(0);}});
 test('stable measurements meet the selected resource preferences',()=>{expect(evaluate([good,good,good],profile,{cpu:'low',ram:'low'}).stable).toBe(true);expect(evaluate([good,{...good,cpu:90},good],profile,{cpu:'low'}).stable).toBe(false);expect(evaluate([good,{...good,dropped:1},good],profile).stable).toBe(false);expect(evaluate([good,{...good,publishersHealthy:false},good],profile).stable).toBe(false);expect(evaluate([good,{...good,restarted:true},good],profile).stable).toBe(false);expect(evaluate([good,{...good,queueBytes:4000000},good],profile).stable).toBe(false);});
 test('missing measurements never qualify as stable',()=>{expect(evaluate([good],profile).stable).toBe(false);expect(evaluate(Array(3).fill({...good,cpu:null,ramFraction:null,encoderFps:null}),profile).stable).toBe(false);});
+test('direct browser H264 is preferred when eligible and respects capture limits',()=>{
+ const networkBudget=budget({uploadMbps:8,feeds:1});
+ const profiles=candidates({output,encoders:['h264_qsv','browser_h264','libx264'],networkBudget});
+ expect(profiles[0].encoderPreference).toBe('browser_h264');
+ expect(profiles.some(p=>p.encoderPreference==='h264_qsv')).toBe(true);
+ expect(profiles.filter(p=>p.encoderPreference==='browser_h264').every(directEligible)).toBe(true);
+ expect(directEligible({width:1920,height:1080,fps:30,audioSampleRate:48000})).toBe(true);
+ expect(directEligible({width:1920,height:1080,fps:60,audioSampleRate:48000})).toBe(false);
+ expect(directEligible({width:2560,height:1440,fps:30,audioSampleRate:48000})).toBe(false);
+ const {validate}=require('../streamBenchmark');
+ expect(validate({width:1280,height:720,fps:30,videoBitrateKbps:1800,encoderPreference:'browser_h264'},1).encoderPreference).toBe('browser_h264');
+ expect(()=>validate({width:2560,height:1440,fps:30,videoBitrateKbps:1800,encoderPreference:'browser_h264'},1)).toThrow('Invalid benchmark profile');
+ expect(()=>validate({width:1280,height:720,fps:60,videoBitrateKbps:1800,encoderPreference:'browser_h264'},1)).toThrow('Invalid benchmark profile');
+});
