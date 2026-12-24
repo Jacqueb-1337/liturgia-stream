@@ -1,5 +1,12 @@
 'use strict';
-(()=>{
+function buildWirelessPairingUrl(server,pairId,token,nonce){
+ const url=new URL(server.url.replace(/\/+$/,'')+'/');
+ if(server.hosted){url.pathname+='camera.php';url.searchParams.set('t',String(nonce));}
+ url.hash=new URLSearchParams({id:pairId,token}).toString();
+ return url.href;
+}
+if(typeof module!=='undefined'&&module.exports)module.exports={buildWirelessPairingUrl};
+if(typeof window!=='undefined')(()=>{
  const api=window.liturgiaStream, peers=new Map();
  let server={url:'',addresses:[],host:'',bind:''};
  const $=id=>document.getElementById(id),message=t=>$('video-message').textContent=t;
@@ -91,6 +98,7 @@
   const trust=make('div');trust.hidden=true;f.append(trust);
   actions('Done',async()=>{});
   let timer,busy=false,generatedUrl='',qrError='',lastError='',qrInFlight=false;
+  const cacheNonce=crypto.randomUUID();
   d.addEventListener('close',()=>{clearTimeout(timer);if(pairingDialog===d)pairingDialog=null;});
   async function update(restart=false){
    if(!d.open||busy)return;busy=true;clearTimeout(timer);retry.disabled=true;
@@ -103,7 +111,7 @@
     setup.hidden=!!current.url||current.hosted;
     const pairId=current.hosted?current.pairIds?.[id]:id;
     if(!current.url||!pairId){status.textContent=current.hosted?'Preparing camera registration. Retry if this persists.':'Configure HTTPS before pairing this camera.';return;}
-    const url=current.url+'/#'+new URLSearchParams({id:pairId,token:find(id).token});
+    const url=buildWirelessPairingUrl(current,pairId,find(id).token,cacheNonce);
     input.value=url;input.hidden=false;copy.disabled=false;
     if(current.localTrust&&trust.hidden){trust.hidden=false;trust.append(make('p','This local server requires its trust certificate on each phone. Export it and install it before connecting.'));const exp=make('button','Export trust certificate');exp.type='button';exp.className='button secondary';exp.onclick=()=>void api.wirelessExportRoot().catch(e=>message(e.message));trust.append(exp);}
     if(generatedUrl!==url||restart&&qrError){

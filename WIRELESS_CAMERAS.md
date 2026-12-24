@@ -18,7 +18,7 @@ Liturgia Stream uses the trusted HTTPS camera page on the Liturgia API for pairi
 - No system-level virtual webcam driver is installed; these sources exist inside Liturgia Stream.
 
 ## Hosted deployment
-The `deploy/stream-camera` directory is served at `https://apiliturgia.jacqueb.me/stream-camera/`. The server requires PHP and PDO SQLite, and stores temporary signaling state outside the document root. The application maintains its own private host identity and per-slot pairing credentials.
+The `deploy/stream-camera` directory is served at `https://apiliturgia.jacqueb.me/stream-camera/`. New QR codes use a non-cacheable camera.php entry point with a per-dialog query nonce; legacy bookmarks still work. The server requires PHP and PDO SQLite, and stores temporary signaling state outside the document root. The application maintains its own private host identity and per-slot pairing credentials.
 
 ## Verification
 Run `npm ci`, `npm run check`, `npm test`, and `npx electron devtools/wirelessCameraHostedSmoke.js`. The hosted smoke test creates an isolated Stream profile, verifies registration and QR generation, sends a fake Chromium camera through the real hosted HTTPS signaling service into a scene, disconnects and reconnects, then removes its test slot.
